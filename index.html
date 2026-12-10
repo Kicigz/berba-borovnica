@@ -2347,10 +2347,10 @@
       }
 
       try {
-        document.getElementById('status').innerText = "Tražim 'BiberVaga'...";
+        document.getElementById('status').innerText = "Tražim 'Vaga1'...";
         
         bluetoothDevice = await navigator.bluetooth.requestDevice({
-          filters: [{ name: 'BiberVaga' }],
+          filters: [{ name: 'Vaga1' }],
           optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e']
         });
 
