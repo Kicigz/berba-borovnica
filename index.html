@@ -326,7 +326,99 @@
 
   <script>
     const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyisau5y3kaCukG57Y6eIvd76-Vrx2wKbvizBf1U8Y_4t450VUcMpoxRuq2lMpKxnQA1A/exec";
-    
+    let scaleCapacityKg = parseInt(localStorage.getItem("scaleCapacityKg"), 10) || null;
+let pendingCapacitySelection = false;
+
+async function sendEsp32Command(cmdStr) {
+  const cleanCmd = String(cmdStr || "").trim();
+  if (!cleanCmd) return false;
+
+  if (bleCharacteristicRx) {
+    try {
+      await bleCharacteristicRx.writeValue(new TextEncoder().encode(cleanCmd + "\n"));
+      return true;
+    } catch (err) {
+      console.error("Greška pri slanju komande preko BLE:", err);
+      return false;
+    }
+  } else if (port && port.writable) {
+    let writer = null;
+    try {
+      writer = port.writable.getWriter();
+      await writer.write(new TextEncoder().encode(cleanCmd + "\n"));
+      return true;
+    } catch (err) {
+      console.error("Greška pri slanju komande preko USB Serial:", err);
+      return false;
+    } finally {
+      if (writer) {
+        try { writer.releaseLock(); } catch (e) {}
+      }
+    }
+  }
+  return false;
+}
+
+async function applyScaleCapacity(capacityKg) {
+  const cap = Number(capacityKg);
+  if (cap !== 15 && cap !== 40) return;
+
+  scaleCapacityKg = cap;
+  localStorage.setItem("scaleCapacityKg", String(cap));
+  pendingCapacitySelection = false;
+
+  const cmd = cap === 15 ? "F15" : "F40";
+  const sent = await sendEsp32Command(cmd);
+
+  const dbg = document.getElementById("debugLog");
+  if (dbg) {
+    dbg.innerText = sent
+      ? `Poslato ESP32 (${cmd} -> ${cap} kg)`
+      : `Sačuvano ${cap} kg (čeka se veza za ${cmd})`;
+  }
+
+  closeModal();
+}
+
+function openScaleCapacityPrompt() {
+  const modal = document.getElementById("menuModal");
+  const title = document.getElementById("modalTitle");
+  const body = document.getElementById("modalBodyContent");
+  if (!modal || !title || !body) return;
+
+  title.innerText = "Podešavanje merne ćelije";
+  body.innerHTML = `
+    <div class="section-card" style="text-align:center;">
+      <p style="font-size:16px; margin-bottom:16px; color:#2c3e50;">
+        Prvo povezivanje vage: izaberite kapacitet merne ćelije. Izbor će automatski biti poslat u ESP32 i zapamćen.
+      </p>
+      <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+        <button class="btn" style="background:#2980b9; min-width:150px; padding:14px 22px; font-size:17px;" onclick="applyScaleCapacity(15)">
+          Vaga 15 kg (F15)
+        </button>
+        <button class="btn" style="background:#27ae60; min-width:150px; padding:14px 22px; font-size:17px;" onclick="applyScaleCapacity(40)">
+          Vaga 40 kg (F40)
+        </button>
+      </div>
+    </div>
+  `;
+  modal.style.display = "flex";
+}
+
+async function syncScaleCapacityOnConnect() {
+  if (!scaleCapacityKg) {
+    pendingCapacitySelection = true;
+    openScaleCapacityPrompt();
+    return;
+  }
+
+  const cmd = scaleCapacityKg === 15 ? "F15" : "F40";
+  const sent = await sendEsp32Command(cmd);
+  const dbg = document.getElementById("debugLog");
+  if (dbg && sent) {
+    dbg.innerText = `Auto-sinhronizovano ${cmd} (${scaleCapacityKg} kg)`;
+  }
+}
     let currentPin = "";
     let loggedUser = null;
     let port;
@@ -2261,12 +2353,13 @@
       } catch (err) {}
     }
 
-    function setConnectedStatus() {
-      let stat = document.getElementById('status');
-      stat.innerText = "Vaga uspešno povezana!";
-      stat.style.backgroundColor = "#e8f8f5";
-      stat.style.color = "#27ae60";
-    }
+   function setConnectedStatus() {
+  let stat = document.getElementById('status');
+  stat.innerText = "Vaga uspešno povezana!";
+  stat.style.backgroundColor = "#e8f8f5";
+  stat.style.color = "#27ae60";
+  setTimeout(() => { syncScaleCapacityOnConnect(); }, 150);
+}
 
     async function readSerialLoop() {
       const decoder = new TextDecoder();
@@ -2370,7 +2463,7 @@
         stat.style.backgroundColor = "#e8f8f5";
         stat.style.color = "#27ae60";
         document.getElementById('debugLog').innerText = "BLE povezan!";
-
+        setTimeout(() => { syncScaleCapacityOnConnect(); }, 150);
       } catch (error) {
         console.error("Bluetooth greška:", error);
         document.getElementById('status').innerText = "Poveži Vagu";
