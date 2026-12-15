@@ -2274,8 +2274,7 @@
             if (done) break;
             if (value) {
               lineBuffer += decoder.decode(value, { stream: true });
-              let lines = lineBuffer.split("
-");
+              let lines = lineBuffer.split("\\n");
               lineBuffer = lines.pop();
               for (let line of lines) {
                 let clean = line.trim();
@@ -2433,8 +2432,7 @@
       } else if (port && port.writable) {
         try {
           let writer = port.writable.getWriter();
-          await writer.write(new TextEncoder().encode("T
-"));
+          await writer.write(new TextEncoder().encode("T\\n"));
           writer.releaseLock();
         } catch (err) {
           console.error("Greška pri slanju USB Tare:", err);
