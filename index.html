@@ -236,7 +236,7 @@
       <div>📅 <span id="hdrDate">-</span></div>
       <div>👤 <span id="hdrUser" style="color: #2ecc71;">-</span></div>
       <div>👥 Berača: <span id="hdrTotalPickers" style="color: #3498db;">0</span></div>
-      <div>⚖️ Prebrano Dan: <span id="hdrTotalKg">0.00</span> kg</div>
+      <div>⚖️ Prebrano Dan: <span id="hdrTotalKg">0.000</span> kg</div>
       <div style="display: flex; gap: 8px;">
         <button class="btn" style="background:#2980b9; padding:6px 12px; font-size:14px;" onclick="toggleFullScreen()">🖥️ Full</button>
         <button class="btn" style="background:#e74c3c; padding:6px 12px; font-size:14px;" onclick="logout()">Izlaz</button>
@@ -252,22 +252,22 @@
           </div>
           <div class="weight-box">
             <div class="label" id="weightLabel">Ubrana količina</div>
-            <div class="value" id="weightVal">0.00 kg</div>
+            <div class="value" id="weightVal">0.000 kg</div>
           </div>
           <div class="split-bottom-boxes">
             <div class="sub-box box-input-weight">
               <div class="label">Prebrana količina</div>
-              <div class="value" id="valConfirmedInput">0.00 kg</div>
+              <div class="value" id="valConfirmedInput">0.000 kg</div>
             </div>
             <div class="sub-box box-kalo">
               <div class="label">Kalo</div>
-              <div class="value" id="valBadFruit">0.00 kg</div>
+              <div class="value" id="valBadFruit">0.000 kg</div>
             </div>
           </div>
 
           <div id="inlinePromptBox1" class="inline-prompt-box">
             <div style="font-size:15px; font-weight:bold; color:#2c3e50; margin-bottom:6px;">1. Potvrda ubrane količine (Berač #<span id="promptPickerNum1" style="color:#c0392b;">-</span> | Gajbica: <span id="promptCrateNum1" style="color:#d35400;">-</span>)</div>
-            <div style="font-size:14px; color:#555; margin-bottom:10px;">Uživo: <b id="promptWeightVal1" style="font-size:18px;">0.00 kg</b></div>
+            <div style="font-size:14px; color:#555; margin-bottom:10px;">Uživo: <b id="promptWeightVal1" style="font-size:18px;">0.000 kg</b></div>
             <div style="display:flex; gap:10px;">
               <button class="btn-massive" style="background:#e74c3c; flex:1;" onclick="cancelWorkflow()">Otkaži</button>
               <button class="btn-massive" style="background:#27ae60; flex:2;" onclick="confirmInputWeight()">Potvrdi ubrano ✓</button>
@@ -276,7 +276,7 @@
 
           <div id="inlinePromptBox2" class="inline-prompt-box">
             <div style="font-size:15px; font-weight:bold; color:#2c3e50; margin-bottom:6px;">2. Potvrda prebranog i kala</div>
-            <div style="font-size:14px; color:#555; margin-bottom:6px;">Prebrana: <b id="promptPrebranaVal" style="font-size:16px;">0.00 kg</b> | Kalo: <b id="promptKaloVal" style="font-size:16px;">0.00 kg</b></div>
+            <div style="font-size:14px; color:#555; margin-bottom:6px;">Prebrana: <b id="promptPrebranaVal" style="font-size:16px;">0.000 kg</b> | Kalo: <b id="promptKaloVal" style="font-size:16px;">0.000 kg</b></div>
             <div style="display:flex; gap:10px;">
               <button class="btn-massive" style="background:#e74c3c; flex:1;" onclick="cancelWorkflow()">Otkaži</button>
               <button class="btn-massive" style="background:#27ae60; flex:2;" onclick="confirmFinalSave()">Sačuvaj merenje ✓</button>
@@ -294,8 +294,8 @@
           <div><b>Vođa grupe:</b> <span id="valLeader">-</span></div>
           <div><b>Deo zasada:</b> <span id="valSector">-</span></div>
           <hr style="border: 0; border-top: 1px solid #ddd; margin: 10px 0;">
-          <div><b>Danas ubrao:</b> <span id="valPickerTotalKg" class="highlight-total">0.00 kg</span></div>
-          <div><b>Danas kalo:</b> <span id="valPickerTotalKalo" style="color: #e74c3c; font-weight: bold; font-size: 20px;">0.00 kg</span></div>
+          <div><b>Danas ubrao:</b> <span id="valPickerTotalKg" class="highlight-total">0.000 kg</span></div>
+          <div><b>Danas kalo:</b> <span id="valPickerTotalKalo" style="color: #e74c3c; font-weight: bold; font-size: 20px;">0.000 kg</span></div>
           <div><b>Plasman (Ukupno kg i kalo):</b><br><div id="valPickerRank" class="rank-badge">-</div></div>
         </div>
         <div id="noPickerMsg" style="color: #7f8c8d; text-align: center; margin-top: 15px; font-size: 16px;">Skenirajte QR kod berača.</div>
@@ -469,14 +469,14 @@
       document.getElementById('inlinePromptBox2').style.display = 'none';
       document.getElementById('valPicker').innerText = "-";
       document.getElementById('valCrate').innerText = "-";
-      document.getElementById('valConfirmedInput').innerText = "0.00 kg";
-      document.getElementById('valBadFruit').innerText = "0.00 kg";
+      document.getElementById('valConfirmedInput').innerText = "0.000 kg";
+      document.getElementById('valBadFruit').innerText = "0.000 kg";
     }
 
     function confirmInputWeight() {
       if (!pendingPickerNum) return;
       lockedInputWeight = liveCurrentKg;
-      document.getElementById('weightVal').innerText = lockedInputWeight.toFixed(2) + " kg (Fiksirano)";
+      document.getElementById('weightVal').innerText = lockedInputWeight.toFixed(3) + " kg (Fiksirano)";
       document.getElementById('inlinePromptBox1').style.display = 'none';
       document.getElementById('inlinePromptBox2').style.display = 'block';
       workflowState = 2;
@@ -488,8 +488,8 @@
       let finalPrebranaKg = liveCurrentKg;
       let finalKaloKg = Math.max(0, lockedInputWeight - finalPrebranaKg);
 
-      document.getElementById('valConfirmedInput').innerText = finalPrebranaKg.toFixed(2) + " kg";
-      document.getElementById('valBadFruit').innerText = finalKaloKg.toFixed(2) + " kg";
+      document.getElementById('valConfirmedInput').innerText = finalPrebranaKg.toFixed(3) + " kg";
+      document.getElementById('valBadFruit').innerText = finalKaloKg.toFixed(3) + " kg";
       document.getElementById('inlinePromptBox2').style.display = 'none';
 
       let payload = {
@@ -515,8 +515,8 @@
           let leaderNameStr = res.leaderName || "-";
           document.getElementById('valLeader').innerText = leaderNameStr;
           document.getElementById('valSector').innerText = getActiveSectorForLeader(leaderNameStr);
-          document.getElementById('valPickerTotalKg').innerText = (res.pickerTotalKg || finalPrebranaKg).toFixed(2) + " kg";
-          document.getElementById('valPickerTotalKalo').innerText = (res.pickerTotalKalo || finalKaloKg).toFixed(2) + " kg";
+          document.getElementById('valPickerTotalKg').innerText = (res.pickerTotalKg || finalPrebranaKg).toFixed(3) + " kg";
+          document.getElementById('valPickerTotalKalo').innerText = (res.pickerTotalKalo || finalKaloKg).toFixed(3) + " kg";
           document.getElementById('valPickerRank').innerText = res.rankText || "Uspešno sačuvano";
           
           loadGlobalStats();
@@ -544,7 +544,7 @@
       }).then(r => r.json()).then(d => {
         if (d) {
           document.getElementById('hdrDate').innerText = d.date || "-";
-          document.getElementById('hdrTotalKg').innerText = (parseFloat(d.totalNetKg || d.totalKg) || 0).toFixed(2);
+          document.getElementById('hdrTotalKg').innerText = (parseFloat(d.totalNetKg || d.totalKg) || 0).toFixed(3);
           document.getElementById('hdrTotalPickers').innerText = d.totalPickers || 0;
         }
       }).catch(err => console.error("Greška pri učitavanju statistike:", err));
@@ -1054,9 +1054,9 @@
             <h4 style="color:#27ae60; margin:0 0 4px 0; font-size:15px;">🌟 Zbirni izveštaj dana za sve grupe</h4>
             <div style="font-size:14px; font-weight:bold; color:#2c3e50; display:flex; flex-wrap:wrap; gap:12px;">
               <div>👥 Berača: <b>${totalDayPickersCount}</b></div>
-              <div>Ubrano: ${totalDayInputKg.toFixed(2)} kg</div>
-              <div>Prebrano: <span style="color:#27ae60;">${totalDayKg.toFixed(2)} kg</span></div>
-              <div>Kalo: <span style="color:#e74c3c;">${totalDayKalo.toFixed(2)} kg</span></div>
+              <div>Ubrano: ${totalDayInputKg.toFixed(3)} kg</div>
+              <div>Prebrano: <span style="color:#27ae60;">${totalDayKg.toFixed(3)} kg</span></div>
+              <div>Kalo: <span style="color:#e74c3c;">${totalDayKalo.toFixed(3)} kg</span></div>
             </div>
           </div>
 
@@ -1079,11 +1079,11 @@
               <div style="font-size:15px; font-weight:bold; color:#2c3e50; margin-bottom:2px;">Grupa ${groupNum} (${leaderName})</div>
               <div style="font-size:13px; color:#555; display:flex; justify-content:space-between;">
                 <span>👥 ${groupPickers.length} berača</span>
-                <span>Ubrano: <b>${totalGroupInputKg.toFixed(2)} kg</b></span>
+                <span>Ubrano: <b>${totalGroupInputKg.toFixed(3)} kg</b></span>
               </div>
               <div style="font-size:13px; display:flex; justify-content:space-between; margin-top:2px;">
-                <span style="color:#27ae60; font-weight:bold;">Prebrano: ${totalGroupKg.toFixed(2)} kg</span>
-                <span style="color:#e74c3c; font-weight:bold;">Kalo: ${totalGroupKalo.toFixed(2)} kg</span>
+                <span style="color:#27ae60; font-weight:bold;">Prebrano: ${totalGroupKg.toFixed(3)} kg</span>
+                <span style="color:#e74c3c; font-weight:bold;">Kalo: ${totalGroupKalo.toFixed(3)} kg</span>
               </div>
             </div>`;
           });
@@ -1123,9 +1123,9 @@
           </div>
           <div class="section-card" style="padding:10px 14px; margin-bottom:10px; border: 2px solid #2980b9;">
             <div style="font-size:14px; font-weight:bold; color:#2c3e50; display:flex; justify-content:space-between; flex-wrap:wrap;">
-              <span>Ubrano: ${totalGroupInputKg.toFixed(2)} kg</span>
-              <span style="color:#27ae60;">Prebrano: ${totalGroupKg.toFixed(2)} kg</span>
-              <span style="color:#e74c3c;">Kalo: ${totalGroupKalo.toFixed(2)} kg</span>
+              <span>Ubrano: ${totalGroupInputKg.toFixed(3)} kg</span>
+              <span style="color:#27ae60;">Prebrano: ${totalGroupKg.toFixed(3)} kg</span>
+              <span style="color:#e74c3c;">Kalo: ${totalGroupKalo.toFixed(3)} kg</span>
             </div>
           </div>
           <div class="section-card" style="padding:10px;">
@@ -1138,9 +1138,9 @@
             pickersHtml += `<div class="picker-detail-row" style="display:flex; justify-content:space-between; align-items:center;">
               <div><b style="font-size:14px; color:#2c3e50;">#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span></div>
               <div style="text-align:right; font-size:13px;">
-                <span>Ukupno: <b>${stats.inputKg.toFixed(2)} kg</b></span> | 
-                <span style="color:#27ae60; font-weight:bold;">Prebrano: ${stats.kg.toFixed(2)} kg</span> | 
-                <span style="color:#e74c3c; font-weight:bold;">Kalo: ${stats.kalo.toFixed(2)} kg</span>
+                <span>Ukupno: <b>${stats.inputKg.toFixed(3)} kg</b></span> | 
+                <span style="color:#27ae60; font-weight:bold;">Prebrano: ${stats.kg.toFixed(3)} kg</span> | 
+                <span style="color:#e74c3c; font-weight:bold;">Kalo: ${stats.kalo.toFixed(3)} kg</span>
               </div>
             </div>`;
           });
@@ -1196,9 +1196,9 @@
           <h4 style="color:#27ae60; margin:0 0 4px 0; font-size:15px;">🌟 Zbirni obračun za sve dane berbe ukupno</h4>
           <div style="font-size:14px; font-weight:bold; color:#2c3e50; display:flex; gap:16px; flex-wrap:wrap;">
             <div>Dana: <b>${sortedDays.length}</b></div>
-            <div>Ubrano: ${totalAllDaysInputKg.toFixed(2)} kg</div>
-            <div>Prebrano: <span style="color:#27ae60;">${totalAllDaysKg.toFixed(2)} kg</span></div>
-            <div>Kalo: <span style="color:#e74c3c;">${totalAllDaysKalo.toFixed(2)} kg</span></div>
+            <div>Ubrano: ${totalAllDaysInputKg.toFixed(3)} kg</div>
+            <div>Prebrano: <span style="color:#27ae60;">${totalAllDaysKg.toFixed(3)} kg</span></div>
+            <div>Kalo: <span style="color:#e74c3c;">${totalAllDaysKalo.toFixed(3)} kg</span></div>
           </div>
         </div>
 
@@ -1211,9 +1211,9 @@
           listHtml += `<div class="date-compact-row" onclick="loadWindow3('${d}', null)">
             <div style="font-weight:bold; color:#2c3e50; font-size:15px;">📅 ${d}</div>
             <div style="font-size:13px; color:#333; display:flex; justify-content:space-between; gap:6px;">
-              <span>Ubrano: <b>${info.inputKg.toFixed(2)} kg</b></span>
-              <span style="color:#27ae60; font-weight:bold;">Prebrano: ${info.kg.toFixed(2)} kg</span>
-              <span style="color:#e74c3c; font-weight:bold;">Kalo: ${info.kalo.toFixed(2)} kg</span>
+              <span>Ubrano: <b>${info.inputKg.toFixed(3)} kg</b></span>
+              <span style="color:#27ae60; font-weight:bold;">Prebrano: ${info.kg.toFixed(3)} kg</span>
+              <span style="color:#e74c3c; font-weight:bold;">Kalo: ${info.kalo.toFixed(3)} kg</span>
             </div>
           </div>`;
         });
@@ -1263,7 +1263,7 @@
           <div class="section-card" style="border: 2px solid #27ae60; background:#e8f8f5; padding:10px 14px; margin-bottom:10px;">
             <h4 style="color:#27ae60; margin:0 0 4px 0; font-size:15px;">🌟 Zbirni obračun dana (Sve grupe)</h4>
             <div style="font-size:14px; font-weight:bold; color:#2c3e50; display:flex; flex-direction:column; gap:3px;">
-              <div>Gajbica: <b>${totalDayCrates}</b> | Prebrano: <span style="color:#27ae60;">${totalDayKg.toFixed(2)} kg</span> | Cena: <b>${currentPricePerKg} RSD/kg</b></div>
+              <div>Gajbica: <b>${totalDayCrates}</b> | Prebrano: <span style="color:#27ae60;">${totalDayKg.toFixed(3)} kg</span> | Cena: <b>${currentPricePerKg} RSD/kg</b></div>
               <div>Ukupno za isplatu: <span style="color:#2980b9; font-size:16px;">${totalDayPay.toFixed(2)} RSD</span></div>
             </div>
           </div>
@@ -1292,7 +1292,7 @@
               <div style="font-size:15px; font-weight:bold; color:#2c3e50; margin-bottom:2px;">Grupa ${groupNum} (${leaderName})</div>
               <div style="display:flex; justify-content:space-between; font-size:13px; color:#2c3e50;">
                 <span>👥 ${groupPickers.length} berača</span>
-                <span style="color:#27ae60; font-weight:bold;">⚖️ ${totalGroupKg.toFixed(2)} kg</span>
+                <span style="color:#27ae60; font-weight:bold;">⚖️ ${totalGroupKg.toFixed(3)} kg</span>
               </div>
               <div style="display:flex; justify-content:space-between; font-size:14px; margin-top:4px; color:#2980b9; font-weight:bold; border-top:1px dashed #dfe6e9; padding-top:4px;">
                 <span>Isplata:</span><span>${totalGroupPay.toFixed(2)} RSD</span>
@@ -1324,7 +1324,7 @@
           });
 
           let viberText = `*Obračun berbe — ${selectedDate} - Grupa ${selectedGroupNum} (${targetGroup ? targetGroup.name : ''})*%0A` +
-                          `Ukupno: ${totalGroupKg.toFixed(2)} kg%0A` +
+                          `Ukupno: ${totalGroupKg.toFixed(3)} kg%0A` +
                           `Isplata: ${totalGroupPay.toFixed(2)} RSD%0A` +
                           `Broj berača: ${groupPickers.length}`;
           let viberUrl = `viber://forward?text=` + encodeURIComponent(viberText);
@@ -1339,7 +1339,7 @@
           
           <div class="section-card" style="padding:8px 12px; margin-bottom:8px; border: 2px solid #2980b9;">
             <div style="display:flex; justify-content:space-between; font-size:14px; font-weight:bold; color:#2c3e50;">
-              <span>Ukupno: <span style="color:#27ae60;">${totalGroupKg.toFixed(2)} kg</span></span>
+              <span>Ukupno: <span style="color:#27ae60;">${totalGroupKg.toFixed(3)} kg</span></span>
               <span style="color:#2980b9;">Isplata: ${totalGroupPay.toFixed(2)} RSD</span>
             </div>
           </div>
@@ -1355,7 +1355,7 @@
             pickersPayHtml += `<div style="background:white; border:1px solid #dcdde1; border-radius:6px; padding:6px 10px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; font-size:13px;">
               <div><b>#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span></div>
               <div style="text-align:right;">
-                <span style="color:#27ae60; font-weight:bold;">${stats.kg.toFixed(2)} kg</span> | 
+                <span style="color:#27ae60; font-weight:bold;">${stats.kg.toFixed(3)} kg</span> | 
                 <span style="color:#2980b9; font-weight:bold;">${pay.toFixed(2)} RSD</span>
               </div>
             </div>`;
@@ -1408,7 +1408,7 @@
           <h4 style="color:#27ae60; margin:0 0 4px 0; font-size:15px;">🌟 Zbirni finansijski obračun za sve dane ukupno</h4>
           <div style="font-size:14px; font-weight:bold; color:#2c3e50; display:flex; gap:16px; flex-wrap:wrap;">
             <div>Dana: <b>${sortedDays.length}</b></div>
-            <div>Prebrano: <span style="color:#27ae60;">${totalAllDaysKg.toFixed(2)} kg</span></div>
+            <div>Prebrano: <span style="color:#27ae60;">${totalAllDaysKg.toFixed(3)} kg</span></div>
             <div>Isplaćeno: <span style="color:#2980b9;">${totalAllDaysPay.toFixed(2)} RSD</span></div>
           </div>
         </div>
@@ -1424,7 +1424,7 @@
           listHtml += `<div class="date-compact-row" onclick="loadWindow6('${d}', null)">
             <div style="font-weight:bold; color:#2c3e50; font-size:14px;">📅 ${d} <span style="font-weight:normal; font-size:12px; color:#7f8c8d;">(${dayPrice} din/kg)</span></div>
             <div style="text-align:right;">
-              <span style="color:#27ae60; font-weight:bold; font-size:14px;">${info.kg.toFixed(2)} kg</span> 
+              <span style="color:#27ae60; font-weight:bold; font-size:14px;">${info.kg.toFixed(3)} kg</span> 
               <span style="color:#2980b9; font-weight:bold; font-size:14px; margin-left:6px;">[${dayPay.toFixed(0)} RSD]</span>
             </div>
           </div>`;
@@ -1738,9 +1738,9 @@
                 <span>⏰ ${item.time || '-'} | Berač #${item.pickerNum || '-'} (${item.crateId || '-'})</span>
               </div>
               <div style="font-size:14px; color:#444; display:flex; gap:12px;">
-                <span>Ukupno: <b>${inp.toFixed(2)} kg</b></span>
-                <span style="color:#27ae60;">Prebrano: <b>${w.toFixed(2)} kg</b></span>
-                <span style="color:#e74c3c;">Kalo: <b>${k.toFixed(2)} kg</b></span>
+                <span>Ukupno: <b>${inp.toFixed(3)} kg</b></span>
+                <span style="color:#27ae60;">Prebrano: <b>${w.toFixed(3)} kg</b></span>
+                <span style="color:#e74c3c;">Kalo: <b>${k.toFixed(3)} kg</b></span>
               </div>
               <div class="mobile-card-actions">
                 <button class="btn-action btn-edit" onclick="promptAdminAction('edit', '${item.id}', '${item.pickerNum}', '${inp}', '${w}')">Izmeni merenje</button>
@@ -1890,8 +1890,8 @@
               <div class="form-group-col"><label>Gazdinstvo</label><select id="hFarmIndex" style="padding:12px; font-size:17px; border:1px solid #bdc3c7; border-radius:8px; width:100%;">${farmOptions}</select></div>
             </div>
             <div class="form-row" style="margin-top:10px;">
-              <div class="form-group-col"><label>Prebrana količina (kg) [Sa vage]</label><input type="number" id="hPrebrana" step="0.01" value="0" style="background:#e9ecef; font-weight:bold;"></div>
-              <div class="form-group-col"><label>Otkupni list (kg) [Ručno]</label><input type="number" id="hOtkup" step="0.01" value="0"></div>
+              <div class="form-group-col"><label>Prebrana količina (kg) [Sa vage]</label><input type="number" id="hPrebrana" step="0.001" value="0.000" style="background:#e9ecef; font-weight:bold;"></div>
+              <div class="form-group-col"><label>Otkupni list (kg) [Ručno]</label><input type="number" id="hOtkup" step="0.001" value="0"></div>
               <div class="form-group-col"><label>Osnovna otkupna cena (RSD/kg bez PDV)</label><input type="number" id="hCena" step="0.01" value="0"></div>
             </div>
             <button class="btn" style="background:#27ae60; margin-top:12px;" onclick="addHladnjacaDay()">Dodaj dan ✓</button>
@@ -1941,8 +1941,8 @@
           html += `<div class="section-card" style="border: 2px solid #2980b9; background:#eaf2f8;">
             <h4 style="color:#2980b9;">Zbirni rezultati za sva gazdinstva</h4>
             <div style="font-size:15px; font-weight:bold; color:#2c3e50; display:flex; flex-direction:column; gap:6px;">
-              <div>Ukupna prebrana količina (sa vage): <span style="color:#27ae60;">${totalPrebranaAll.toFixed(2)} kg</span></div>
-              <div>Ukupna količina sa otkupnih lista: <span style="color:#27ae60;">${totalOtkupAll.toFixed(2)} kg</span></div>
+              <div>Ukupna prebrana količina (sa vage): <span style="color:#27ae60;">${totalPrebranaAll.toFixed(3)} kg</span></div>
+              <div>Ukupna količina sa otkupnih lista: <span style="color:#27ae60;">${totalOtkupAll.toFixed(3)} kg</span></div>
               <div>Ukupan prihod (sa PDV-om): <span style="color:#2980b9; font-size:18px;">${totalPrihodAll.toFixed(2)} RSD</span></div>
             </div>
           </div>
@@ -1960,8 +1960,8 @@
                 <span>🚜 ${f.name} (${f.pdv}% PDV)</span>
               </div>
               <div style="font-size:14px; color:#444; display:flex; flex-direction:column; gap:3px; margin-top:4px;">
-                <div>Prebrano sa vage: <b>${stats.prebrana.toFixed(2)} kg</b></div>
-                <div>Otkupni list: <b>${stats.otkup.toFixed(2)} kg</b></div>
+                <div>Prebrano sa vage: <b>${stats.prebrana.toFixed(3)} kg</b></div>
+                <div>Otkupni list: <b>${stats.otkup.toFixed(3)} kg</b></div>
                 <div>Ukupan prihod (sa PDV): <b style="color:#2980b9;">${stats.prihodSaPdv.toFixed(2)} RSD</b></div>
                 <div>Ukupno uplaćeno: <b style="color:#27ae60;">${upecanoUplata.toFixed(2)} RSD</b></div>
                 <div>Preostalo za naplatu (Saldo): <b style="color:${saldo > 0 ? '#e74c3c' : '#27ae60'};">${saldo.toFixed(2)} RSD</b></div>
@@ -1989,8 +1989,8 @@
                   <button class="btn-action btn-del" onclick="deleteHladnjacaDay(${idx})">Obriši</button>
                 </div>
                 <div style="font-size:14px; color:#444; display:flex; flex-direction:column; gap:3px;">
-                  <div>Prebrana količina: <b>${parseFloat(d.prebrana).toFixed(2)} kg</b></div>
-                  <div>Otkupni list: <b>${parseFloat(d.otkup).toFixed(2)} kg</b></div>
+                  <div>Prebrana količina: <b>${parseFloat(d.prebrana).toFixed(3)} kg</b></div>
+                  <div>Otkupni list: <b>${parseFloat(d.otkup).toFixed(3)} kg</b></div>
                   <div>Osnovna cena: <b>${parseFloat(d.cena).toFixed(2)} RSD/kg</b> (Sa ${pdvRate}% PDV: <b>${cenaSaPdv.toFixed(2)} RSD</b>)</div>
                   <div style="color:#2980b9; font-weight:bold;">Ukupan dnevni prihod: ${dnevnaZarada.toFixed(2)} RSD</div>
                 </div>
@@ -2079,7 +2079,7 @@
         }
       });
 
-      prebranaInput.value = sumForDate.toFixed(2);
+      prebranaInput.value = sumForDate.toFixed(3);
     }
 
     function addHladnjacaDay() {
@@ -2300,25 +2300,25 @@
         if (data && typeof data.weight !== 'undefined') {
           rawWeight = parseFloat(data.weight) || 0;
           let finalKg = rawWeight - tareOffset;
-          if (finalKg > -0.01 && finalKg < 0.01) finalKg = 0;
+          if (finalKg > -0.003 && finalKg < 0.003) finalKg = 0;
           liveCurrentKg = finalKg;
           
           if (workflowState !== 2) {
-            document.getElementById('weightVal').innerText = finalKg.toFixed(2) + " kg";
+            document.getElementById('weightVal').innerText = finalKg.toFixed(3) + " kg";
           }
           
           if (workflowState === 1) {
-            document.getElementById('promptWeightVal1').innerText = finalKg.toFixed(2) + " kg";
+            document.getElementById('promptWeightVal1').innerText = finalKg.toFixed(3) + " kg";
           }
 
           if (workflowState === 2) {
             let activePrebrana = finalKg;
             let activeKalo = Math.max(0, lockedInputWeight - activePrebrana);
 
-            document.getElementById('valConfirmedInput').innerText = activePrebrana.toFixed(2) + " kg";
-            document.getElementById('valBadFruit').innerText = activeKalo.toFixed(2) + " kg";
-            document.getElementById('promptPrebranaVal').innerText = activePrebrana.toFixed(2) + " kg";
-            document.getElementById('promptKaloVal').innerText = activeKalo.toFixed(2) + " kg";
+            document.getElementById('valConfirmedInput').innerText = activePrebrana.toFixed(3) + " kg";
+            document.getElementById('valBadFruit').innerText = activeKalo.toFixed(3) + " kg";
+            document.getElementById('promptPrebranaVal').innerText = activePrebrana.toFixed(3) + " kg";
+            document.getElementById('promptKaloVal').innerText = activeKalo.toFixed(3) + " kg";
           }
         }
       } catch (e) {}
@@ -2409,7 +2409,7 @@
     async function tareScale() {
       cancelWorkflow();
       tareOffset = rawWeight;
-      document.getElementById('weightVal').innerText = "0.00 kg";
+      document.getElementById('weightVal').innerText = "0.000 kg";
       
       if (bleCharacteristicRx) {
         try {
