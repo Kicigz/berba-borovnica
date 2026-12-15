@@ -2422,54 +2422,70 @@ async function syncScaleCapacityOnConnect() {
     let bleCharacteristicRx;
 
     async function connectScale() {
-      if (navigator.bluetooth && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-        connectBluetooth();
-      } else if ("serial" in navigator) {
-        requestSerialPort();
-      } else if (navigator.bluetooth) {
-        connectBluetooth();
-      } else {
-        alert("Vaš pretraživač ne podržava ni Web Serial ni Web Bluetooth!");
-      }
-    }
+  if (navigator.bluetooth && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    connectBluetooth();
+  } else if ("serial" in navigator) {
+    requestSerialPort();
+  } else if (navigator.bluetooth) {
+    connectBluetooth();
+  } else {
+    alert("Vaš pretraživač ne podržava ni Web Serial ni Web Bluetooth!");
+  }
+}
 
     async function connectBluetooth() {
-      if (!("bluetooth" in navigator)) {
-        alert("Vaš pretraživač ne podržava Web Bluetooth API!");
-        return;
-      }
+  if (!("bluetooth" in navigator)) {
+    alert("Vaš pretraživač ne podržava Web Bluetooth API!");
+    return;
+  }
 
+  const serviceUuid = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+
+  try {
+    // Ako je već postojao povezan uređaj, prvo ga prekini da se ne bi zadržala stara veza
+    if (bluetoothDevice && bluetoothDevice.gatt && bluetoothDevice.gatt.connected) {
       try {
-        document.getElementById('status').innerText = "Tražim 'Vaga1'...";
-        
-        bluetoothDevice = await navigator.bluetooth.requestDevice({
-          filters: [{ name: 'Vaga1' }],
-          optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e']
-        });
-
-        bluetoothDevice.addEventListener('gattserverdisconnected', onBluetoothDisconnected);
-
-        const server = await bluetoothDevice.gatt.connect();
-        const service = await server.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
-        
-        bleCharacteristicTx = await service.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
-        await bleCharacteristicTx.startNotifications();
-        bleCharacteristicTx.addEventListener('characteristicvaluechanged', handleBluetoothData);
-
-        bleCharacteristicRx = await service.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
-
-        let stat = document.getElementById('status');
-        stat.innerText = "Bluetooth Vaga povezana!";
-        stat.style.backgroundColor = "#e8f8f5";
-        stat.style.color = "#27ae60";
-        document.getElementById('debugLog').innerText = "BLE povezan!";
-        setTimeout(() => { syncScaleCapacityOnConnect(); }, 150);
-      } catch (error) {
-        console.error("Bluetooth greška:", error);
-        document.getElementById('status').innerText = "Poveži Vagu";
-        alert("Greška pri Bluetooth povezivanju: " + error);
-      }
+        bluetoothDevice.removeEventListener("gattserverdisconnected", onBluetoothDisconnected);
+        bluetoothDevice.gatt.disconnect();
+      } catch (e) {}
     }
+    bleCharacteristicTx = null;
+    bleCharacteristicRx = null;
+    bluetoothDataBuffer = "";
+
+    document.getElementById("status").innerText = "Tražim BLE vage...";
+
+    bluetoothDevice = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [serviceUuid] }],
+      optionalServices: [serviceUuid]
+    });
+
+    bluetoothDevice.addEventListener("gattserverdisconnected", onBluetoothDisconnected);
+
+    const server = await bluetoothDevice.gatt.connect();
+    const service = await server.getPrimaryService(serviceUuid);
+
+    bleCharacteristicTx = await service.getCharacteristic("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+    await bleCharacteristicTx.startNotifications();
+    bleCharacteristicTx.addEventListener("characteristicvaluechanged", handleBluetoothData);
+
+    bleCharacteristicRx = await service.getCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+
+    const scaleLabel = bluetoothDevice.name || "Bluetooth Vaga";
+    let stat = document.getElementById("status");
+    stat.innerText = `${scaleLabel} povezana!`;
+    stat.style.backgroundColor = "#e8f8f5";
+    stat.style.color = "#27ae60";
+    document.getElementById("debugLog").innerText = `BLE povezan: ${scaleLabel}`;
+  } catch (error) {
+    console.error("Bluetooth greška:", error);
+    let stat = document.getElementById("status");
+    stat.innerText = (bluetoothDevice && bluetoothDevice.gatt && bluetoothDevice.gatt.connected)
+      ? `${bluetoothDevice.name || "Bluetooth Vaga"} povezana!`
+      : "Poveži Vagu";
+    alert("Greška pri Bluetooth povezivanju: " + error);
+  }
+}
 
     function onBluetoothDisconnected() {
       let stat = document.getElementById('status');
