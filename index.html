@@ -182,7 +182,6 @@
     .report-group-card:hover { transform: translateY(-1px); border-color: #0984e3; }
     .picker-detail-row { background: white; border: 1px solid #dcdde1; border-radius: 6px; padding: 6px 10px; margin-bottom: 4px; box-shadow: 0 1px 2px rgba(0,0,0,0.02); border-left: 4px solid #0984e3; }
     
-    /* Dve kolone za dane u Modulu 3 i Modulu 6 */
     .date-two-col-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px; margin-top: 8px; }
     .date-compact-row {
       background: white; border: 1px solid #dcdde1; border-radius: 6px; padding: 8px 12px;
@@ -247,7 +246,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 5.0)</h3>
+            <h3>Vaga i Kontrola (ver 5.1)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -326,104 +325,12 @@
 
   <script>
     const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyisau5y3kaCukG57Y6eIvd76-Vrx2wKbvizBf1U8Y_4t450VUcMpoxRuq2lMpKxnQA1A/exec";
-    let scaleCapacityKg = parseInt(localStorage.getItem("scaleCapacityKg"), 10) || null;
-let pendingCapacitySelection = false;
 
-async function sendEsp32Command(cmdStr) {
-  const cleanCmd = String(cmdStr || "").trim();
-  if (!cleanCmd) return false;
-
-  if (bleCharacteristicRx) {
-    try {
-      await bleCharacteristicRx.writeValue(new TextEncoder().encode(cleanCmd + "\n"));
-      return true;
-    } catch (err) {
-      console.error("Greška pri slanju komande preko BLE:", err);
-      return false;
-    }
-  } else if (port && port.writable) {
-    let writer = null;
-    try {
-      writer = port.writable.getWriter();
-      await writer.write(new TextEncoder().encode(cleanCmd + "\n"));
-      return true;
-    } catch (err) {
-      console.error("Greška pri slanju komande preko USB Serial:", err);
-      return false;
-    } finally {
-      if (writer) {
-        try { writer.releaseLock(); } catch (e) {}
-      }
-    }
-  }
-  return false;
-}
-
-async function applyScaleCapacity(capacityKg) {
-  const cap = Number(capacityKg);
-  if (cap !== 15 && cap !== 40) return;
-
-  scaleCapacityKg = cap;
-  localStorage.setItem("scaleCapacityKg", String(cap));
-  pendingCapacitySelection = false;
-
-  const cmd = cap === 15 ? "F15" : "F40";
-  const sent = await sendEsp32Command(cmd);
-
-  const dbg = document.getElementById("debugLog");
-  if (dbg) {
-    dbg.innerText = sent
-      ? `Poslato ESP32 (${cmd} -> ${cap} kg)`
-      : `Sačuvano ${cap} kg (čeka se veza za ${cmd})`;
-  }
-
-  closeModal();
-}
-
-function openScaleCapacityPrompt() {
-  const modal = document.getElementById("menuModal");
-  const title = document.getElementById("modalTitle");
-  const body = document.getElementById("modalBodyContent");
-  if (!modal || !title || !body) return;
-
-  title.innerText = "Podešavanje merne ćelije";
-  body.innerHTML = `
-    <div class="section-card" style="text-align:center;">
-      <p style="font-size:16px; margin-bottom:16px; color:#2c3e50;">
-        Prvo povezivanje vage: izaberite kapacitet merne ćelije. Izbor će automatski biti poslat u ESP32 i zapamćen.
-      </p>
-      <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
-        <button class="btn" style="background:#2980b9; min-width:150px; padding:14px 22px; font-size:17px;" onclick="applyScaleCapacity(15)">
-          Vaga 15 kg (F15)
-        </button>
-        <button class="btn" style="background:#27ae60; min-width:150px; padding:14px 22px; font-size:17px;" onclick="applyScaleCapacity(40)">
-          Vaga 40 kg (F40)
-        </button>
-      </div>
-    </div>
-  `;
-  modal.style.display = "flex";
-}
-
-async function syncScaleCapacityOnConnect() {
-  if (!scaleCapacityKg) {
-    pendingCapacitySelection = true;
-    openScaleCapacityPrompt();
-    return;
-  }
-
-  const cmd = scaleCapacityKg === 15 ? "F15" : "F40";
-  const sent = await sendEsp32Command(cmd);
-  const dbg = document.getElementById("debugLog");
-  if (dbg && sent) {
-    dbg.innerText = `Auto-sinhronizovano ${cmd} (${scaleCapacityKg} kg)`;
-  }
-}
     let currentPin = "";
     let loggedUser = null;
     let port;
     let keepReading = false;
-    let rawWeight = 0, tareOffset = 0, liveCurrentKg = 0;
+    let rawWeight = 0, liveCurrentKg = 0;
     
     let workflowState = 0;
     let pendingPickerNum = null;
@@ -435,6 +342,54 @@ async function syncScaleCapacityOnConnect() {
     let currentAdminTab = 'vaga';
     let cachedPickersGlobal = [];
     let currentTotalPickersLimit = parseInt(localStorage.getItem('savedTotalPickersLimit')) || 150;
+
+    // Cloud finansijski state (sinhronizuje se sa GAS-om i kešira u localStorage)
+    let financialCloudState = {
+      dayPrices: JSON.parse(localStorage.getItem('savedDayPricesMap')) || {},
+      farmsList: JSON.parse(localStorage.getItem('savedFarmsList')) || [],
+      hladnjacaDays: JSON.parse(localStorage.getItem('hladnjacaDaysData')) || [],
+      farmsPayments: JSON.parse(localStorage.getItem('savedFarmsPayments')) || []
+    };
+
+    function fetchFinancialCloudData() {
+      return fetch(WEB_APP_URL, {
+        method: "POST",
+        body: JSON.stringify({ action: "getFinancialCloudData" })
+      })
+      .then(r => r.json())
+      .then(res => {
+        if (res && res.success && res.data) {
+          financialCloudState.dayPrices = res.data.dayPrices || financialCloudState.dayPrices;
+          financialCloudState.farmsList = res.data.farmsList || financialCloudState.farmsList;
+          financialCloudState.hladnjacaDays = res.data.hladnjacaDays || financialCloudState.hladnjacaDays;
+          financialCloudState.farmsPayments = res.data.farmsPayments || financialCloudState.farmsPayments;
+
+          localStorage.setItem('savedDayPricesMap', JSON.stringify(financialCloudState.dayPrices));
+          localStorage.setItem('savedFarmsList', JSON.stringify(financialCloudState.farmsList));
+          localStorage.setItem('hladnjacaDaysData', JSON.stringify(financialCloudState.hladnjacaDays));
+          localStorage.setItem('savedFarmsPayments', JSON.stringify(financialCloudState.farmsPayments));
+        }
+        return financialCloudState;
+      })
+      .catch(() => financialCloudState);
+    }
+
+    function saveFinancialCloudData() {
+      localStorage.setItem('savedDayPricesMap', JSON.stringify(financialCloudState.dayPrices));
+      localStorage.setItem('savedFarmsList', JSON.stringify(financialCloudState.farmsList));
+      localStorage.setItem('hladnjacaDaysData', JSON.stringify(financialCloudState.hladnjacaDays));
+      localStorage.setItem('savedFarmsPayments', JSON.stringify(financialCloudState.farmsPayments));
+
+      return fetch(WEB_APP_URL, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "saveFinancialCloudData",
+          data: financialCloudState
+        })
+      })
+      .then(r => r.json())
+      .catch(err => console.error("Greška pri cloud sinhronizaciji finansija:", err));
+    }
 
     let measurementsCache = {
       data: null,
@@ -474,7 +429,7 @@ async function syncScaleCapacityOnConnect() {
       }
 
       const currentTime = Date.now();
-      if (currentTime - lastKeyTime > 100) {
+      if (currentTime - lastKeyTime > 200) {
         barcodeBuffer = "";
       }
       lastKeyTime = currentTime;
@@ -643,6 +598,7 @@ async function syncScaleCapacityOnConnect() {
     }
 
     function openMenuModal() {
+      document.getElementById('modalTitle').innerText = "Administracija";
       let html = `<h3 style="margin-bottom:14px; font-size:18px;">Izaberite opciju administracije:</h3>
         <div style="display: flex; flex-direction: column; gap: 10px;">`;
 
@@ -802,7 +758,7 @@ async function syncScaleCapacityOnConnect() {
           <span id="selectedCountBadge" style="font-size:13px; background:#2980b9; color:white; padding:4px 10px; border-radius:6px;">Izabrano: 0</span>
         </h4>
         
-        <button class="btn" style="background:#27ae60; margin-bottom:12px;" onclick="saveBatchPickers()">💾 Sačuvaj obeležene berače u grupu</button>
+        <button id="btnSaveBatchPickers" class="btn" style="background:#27ae60; margin-bottom:12px;" onclick="saveBatchPickers(this)">💾 Sačuvaj obeležene berače u grupu</button>
 
         <div class="pickers-grid-container">`;
 
@@ -858,7 +814,7 @@ async function syncScaleCapacityOnConnect() {
       }
     }
 
-    function saveBatchPickers() {
+    function saveBatchPickers(btnEl) {
       if (selectedPickersCache.size === 0) {
         alert("Niste obeležili nijednog berača!");
         return;
@@ -875,10 +831,12 @@ async function syncScaleCapacityOnConnect() {
       }
 
       let pickersArray = Array.from(selectedPickersCache);
-      let btn = event.target;
-      let originalText = btn.innerText;
-      btn.innerText = "Čuvanje u toku...";
-      btn.disabled = true;
+      let btn = btnEl || document.getElementById('btnSaveBatchPickers');
+      let originalText = btn ? btn.innerText : "";
+      if (btn) {
+        btn.innerText = "Čuvanje u toku...";
+        btn.disabled = true;
+      }
 
       fetch(WEB_APP_URL, {
         method: "POST",
@@ -894,14 +852,18 @@ async function syncScaleCapacityOnConnect() {
           loadGlobalStats(); 
         } else {
           alert(res.error || "Greška pri čuvanju berača");
-          btn.innerText = originalText;
-          btn.disabled = false;
+          if (btn) {
+            btn.innerText = originalText;
+            btn.disabled = false;
+          }
         }
       })
       .catch(err => {
         alert("Serverska greška: " + err.message);
-        btn.innerText = originalText;
-        btn.disabled = false;
+        if (btn) {
+          btn.innerText = originalText;
+          btn.disabled = false;
+        }
       });
     }
 
@@ -1314,20 +1276,21 @@ async function syncScaleCapacityOnConnect() {
       });
     }
 
-    // MODUL 6: OBRAČUN DANA SA DVE KOLONE ZA DANE I NEPROMENJENIM SADRŽAJEM REDOVA
+    // MODUL 6: OBRAČUN DANA SA CLOUD SINHRONIZACIJOM CENA
     function loadWindow6(selectedDate = null, selectedGroupNum = null) {
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje obračuna (Kompaktno)...</p>`;
+      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje obračuna (Cloud sinhronizacija)...</p>`;
       document.getElementById('menuModal').style.display = 'flex';
 
       Promise.all([
         fetch(WEB_APP_URL, { method: "POST", body: JSON.stringify({ action: "getWorkersAndGroups" }) }).then(r => r.json()),
         fetch(WEB_APP_URL, { method: "POST", body: JSON.stringify({ action: "getPickersData" }) }).then(r => r.json()),
-        fetchAllMeasurementsCached()
+        fetchAllMeasurementsCached(),
+        fetchFinancialCloudData()
       ])
-      .then(([resGroups, resPickers, measurements]) => {
+      .then(([resGroups, resPickers, measurements, finCloud]) => {
         let groups = resGroups.success ? resGroups.groups : [];
         let pickers = resPickers.success ? resPickers.pickers : [];
-        let dayPrices = JSON.parse(localStorage.getItem('savedDayPricesMap')) || {};
+        let dayPrices = finCloud.dayPrices || {};
         let defaultGlobalPrice = parseFloat(localStorage.getItem('savedPricePerKg')) || 120.0;
 
         if (selectedDate !== null && selectedGroupNum === null) {
@@ -1538,11 +1501,11 @@ async function syncScaleCapacityOnConnect() {
       let inputVal = parseFloat(document.getElementById('dayPricePerKgInput_' + dateStr).value);
       if (isNaN(inputVal) || inputVal <= 0) { alert("Unesite validnu cenu!"); return; }
       
-      let dayPrices = JSON.parse(localStorage.getItem('savedDayPricesMap')) || {};
-      dayPrices[dateStr] = inputVal;
-      localStorage.setItem('savedDayPricesMap', JSON.stringify(dayPrices));
-      alert("Cena od " + inputVal + " RSD/kg za dan " + dateStr + " je uspešno sačuvana!");
-      loadWindow6(dateStr, null);
+      financialCloudState.dayPrices[dateStr] = inputVal;
+      saveFinancialCloudData().then(() => {
+        alert("Cena od " + inputVal + " RSD/kg za dan " + dateStr + " je sačuvana i sinhronizovana!");
+        loadWindow6(dateStr, null);
+      });
     }
 
     function loadWindow4SubMenu() {
@@ -1889,17 +1852,24 @@ async function syncScaleCapacityOnConnect() {
       });
     }
 
-    // MODUL 7: GAZDINSTVA, PDV I UPLATE
+    // MODUL 7: GAZDINSTVA, PDV I UPLATE (SA CLOUD SINHRONIZACIJOM)
     let currentFarmsTab = 'dani';
 
     function loadWindow7(subTab = 'dani') {
       currentFarmsTab = subTab;
-      let storedFarms = JSON.parse(localStorage.getItem('savedFarmsList')) || [];
-      let storedDays = JSON.parse(localStorage.getItem('hladnjacaDaysData')) || [];
-      let storedPayments = JSON.parse(localStorage.getItem('savedFarmsPayments')) || [];
+      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje podataka za hladnjaču (Cloud sinhronizacija)...</p>`;
+      document.getElementById('menuModal').style.display = 'flex';
+
       let todayStr = new Date().toISOString().split('T')[0];
 
-      fetchAllMeasurementsCached().then(measurements => {
+      Promise.all([
+        fetchAllMeasurementsCached(),
+        fetchFinancialCloudData()
+      ]).then(([measurements, finCloud]) => {
+        let storedFarms = finCloud.farmsList || [];
+        let storedDays = finCloud.hladnjacaDays || [];
+        let storedPayments = finCloud.farmsPayments || [];
+
         let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3 style="margin:0; font-size:18px;">❄️ Obračun za hladnjaču i Gazdinstva</h3>
           <button class="btn" style="background:#34495e; width:auto; padding:8px 12px; font-size:13px;" onclick="openMenuModal()">← Meni</button>
@@ -2107,18 +2077,14 @@ async function syncScaleCapacityOnConnect() {
       let pdv = document.getElementById('farmPdvInput').value;
       if (!name) { alert("Unesite naziv gazdinstva!"); return; }
 
-      let storedFarms = JSON.parse(localStorage.getItem('savedFarmsList')) || [];
-      storedFarms.push({ name, pdv });
-      localStorage.setItem('savedFarmsList', JSON.stringify(storedFarms));
-      loadWindow7('gazdinstva');
+      financialCloudState.farmsList.push({ name, pdv });
+      saveFinancialCloudData().then(() => loadWindow7('gazdinstva'));
     }
 
     function deleteFarm(index) {
       if (!confirm("Obrisati ovo gazdinstvo?")) return;
-      let storedFarms = JSON.parse(localStorage.getItem('savedFarmsList')) || [];
-      storedFarms.splice(index, 1);
-      localStorage.setItem('savedFarmsList', JSON.stringify(storedFarms));
-      loadWindow7('gazdinstva');
+      financialCloudState.farmsList.splice(index, 1);
+      saveFinancialCloudData().then(() => loadWindow7('gazdinstva'));
     }
 
     function addPaymentRecord() {
@@ -2128,18 +2094,14 @@ async function syncScaleCapacityOnConnect() {
 
       if (farmIndex === "" || !datum || !amount) { alert("Popunite sva polja za uplatu!"); return; }
 
-      let storedPayments = JSON.parse(localStorage.getItem('savedFarmsPayments')) || [];
-      storedPayments.push({ farmIndex: parseInt(farmIndex), datum, amount: parseFloat(amount) });
-      localStorage.setItem('savedFarmsPayments', JSON.stringify(storedPayments));
-      loadWindow7('uplate');
+      financialCloudState.farmsPayments.push({ farmIndex: parseInt(farmIndex), datum, amount: parseFloat(amount) });
+      saveFinancialCloudData().then(() => loadWindow7('uplate'));
     }
 
     function deletePaymentRecord(index) {
       if (!confirm("Obrisati ovaj zapis o uplati?")) return;
-      let storedPayments = JSON.parse(localStorage.getItem('savedFarmsPayments')) || [];
-      storedPayments.splice(index, 1);
-      localStorage.setItem('savedFarmsPayments', JSON.stringify(storedPayments));
-      loadWindow7('uplate');
+      financialCloudState.farmsPayments.splice(index, 1);
+      saveFinancialCloudData().then(() => loadWindow7('uplate'));
     }
 
     function updateAutoPrebranaKg() {
@@ -2183,24 +2145,20 @@ async function syncScaleCapacityOnConnect() {
 
       if (!datum || farmIndex === "") { alert("Unesite datum i izaberite gazdinstvo!"); return; }
 
-      let storedDays = JSON.parse(localStorage.getItem('hladnjacaDaysData')) || [];
-      storedDays.push({ datum, farmIndex: parseInt(farmIndex), prebrana, otkup, cena });
-      localStorage.setItem('hladnjacaDaysData', JSON.stringify(storedDays));
-
-      loadWindow7('dani');
+      financialCloudState.hladnjacaDays.push({ datum, farmIndex: parseInt(farmIndex), prebrana, otkup, cena });
+      saveFinancialCloudData().then(() => loadWindow7('dani'));
     }
 
     function deleteHladnjacaDay(index) {
       if (!confirm("Obrisati zapis za ovaj dan?")) return;
-      let storedDays = JSON.parse(localStorage.getItem('hladnjacaDaysData')) || [];
-      storedDays.splice(index, 1);
-      localStorage.setItem('hladnjacaDaysData', JSON.stringify(storedDays));
-      loadWindow7('dani');
+      financialCloudState.hladnjacaDays.splice(index, 1);
+      saveFinancialCloudData().then(() => loadWindow7('dani'));
     }
 
     window.onload = function() {
       autoConnectUSB();
       fetchMapFromServer();
+      fetchFinancialCloudData();
       loadGlobalStats();
     };
 
@@ -2333,7 +2291,7 @@ async function syncScaleCapacityOnConnect() {
         if (ports.length > 0) {
           port = ports[0];
           await port.open({ baudRate: 115200 });
-          setConnectedStatus();
+          setConnectedStatus("Vaga uspešno povezana!");
           keepReading = true;
           readSerialLoop();
         } else {
@@ -2347,19 +2305,18 @@ async function syncScaleCapacityOnConnect() {
       try {
         port = await navigator.serial.requestPort();
         await port.open({ baudRate: 115200 });
-        setConnectedStatus();
+        setConnectedStatus("Vaga uspešno povezana!");
         keepReading = true;
         readSerialLoop();
       } catch (err) {}
     }
 
-   function setConnectedStatus() {
-  let stat = document.getElementById('status');
-  stat.innerText = "Vaga uspešno povezana!";
-  stat.style.backgroundColor = "#e8f8f5";
-  stat.style.color = "#27ae60";
-  setTimeout(() => { syncScaleCapacityOnConnect(); }, 150);
-}
+    function setConnectedStatus(labelText = "Vaga uspešno povezana!") {
+      let stat = document.getElementById('status');
+      stat.innerText = labelText;
+      stat.style.backgroundColor = "#e8f8f5";
+      stat.style.color = "#27ae60";
+    }
 
     async function readSerialLoop() {
       const decoder = new TextDecoder();
@@ -2392,7 +2349,7 @@ async function syncScaleCapacityOnConnect() {
         let data = JSON.parse(jsonStr);
         if (data && typeof data.weight !== 'undefined') {
           rawWeight = parseFloat(data.weight) || 0;
-          let finalKg = rawWeight - tareOffset;
+          let finalKg = rawWeight;
           if (finalKg > -0.003 && finalKg < 0.003) finalKg = 0;
           liveCurrentKg = finalKg;
           
@@ -2422,70 +2379,66 @@ async function syncScaleCapacityOnConnect() {
     let bleCharacteristicRx;
 
     async function connectScale() {
-  if (navigator.bluetooth && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-    connectBluetooth();
-  } else if ("serial" in navigator) {
-    requestSerialPort();
-  } else if (navigator.bluetooth) {
-    connectBluetooth();
-  } else {
-    alert("Vaš pretraživač ne podržava ni Web Serial ni Web Bluetooth!");
-  }
-}
+      if (navigator.bluetooth && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        connectBluetooth();
+      } else if ("serial" in navigator) {
+        requestSerialPort();
+      } else if (navigator.bluetooth) {
+        connectBluetooth();
+      } else {
+        alert("Vaš pretraživač ne podržava ni Web Serial ni Web Bluetooth!");
+      }
+    }
 
     async function connectBluetooth() {
-  if (!("bluetooth" in navigator)) {
-    alert("Vaš pretraživač ne podržava Web Bluetooth API!");
-    return;
-  }
+      if (!("bluetooth" in navigator)) {
+        alert("Vaš pretraživač ne podržava Web Bluetooth API!");
+        return;
+      }
 
-  const serviceUuid = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+      const serviceUuid = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 
-  try {
-    // Ako je već postojao povezan uređaj, prvo ga prekini da se ne bi zadržala stara veza
-    if (bluetoothDevice && bluetoothDevice.gatt && bluetoothDevice.gatt.connected) {
       try {
-        bluetoothDevice.removeEventListener("gattserverdisconnected", onBluetoothDisconnected);
-        bluetoothDevice.gatt.disconnect();
-      } catch (e) {}
+        if (bluetoothDevice && bluetoothDevice.gatt && bluetoothDevice.gatt.connected) {
+          try {
+            bluetoothDevice.removeEventListener("gattserverdisconnected", onBluetoothDisconnected);
+            bluetoothDevice.gatt.disconnect();
+          } catch (e) {}
+        }
+        bleCharacteristicTx = null;
+        bleCharacteristicRx = null;
+        bluetoothDataBuffer = "";
+
+        document.getElementById("status").innerText = "Tražim BLE vage...";
+
+        bluetoothDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [serviceUuid] }],
+          optionalServices: [serviceUuid]
+        });
+
+        bluetoothDevice.addEventListener("gattserverdisconnected", onBluetoothDisconnected);
+
+        const server = await bluetoothDevice.gatt.connect();
+        const service = await server.getPrimaryService(serviceUuid);
+
+        bleCharacteristicTx = await service.getCharacteristic("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+        await bleCharacteristicTx.startNotifications();
+        bleCharacteristicTx.addEventListener("characteristicvaluechanged", handleBluetoothData);
+
+        bleCharacteristicRx = await service.getCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+
+        const scaleLabel = bluetoothDevice.name || "Bluetooth Vaga";
+        setConnectedStatus(`${scaleLabel} povezana!`);
+        document.getElementById("debugLog").innerText = `BLE povezan: ${scaleLabel}`;
+      } catch (error) {
+        console.error("Bluetooth greška:", error);
+        let stat = document.getElementById("status");
+        stat.innerText = (bluetoothDevice && bluetoothDevice.gatt && bluetoothDevice.gatt.connected)
+          ? `${bluetoothDevice.name || "Bluetooth Vaga"} povezana!`
+          : "Poveži Vagu";
+        alert("Greška pri Bluetooth povezivanju: " + error);
+      }
     }
-    bleCharacteristicTx = null;
-    bleCharacteristicRx = null;
-    bluetoothDataBuffer = "";
-
-    document.getElementById("status").innerText = "Tražim BLE vage...";
-
-    bluetoothDevice = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [serviceUuid] }],
-      optionalServices: [serviceUuid]
-    });
-
-    bluetoothDevice.addEventListener("gattserverdisconnected", onBluetoothDisconnected);
-
-    const server = await bluetoothDevice.gatt.connect();
-    const service = await server.getPrimaryService(serviceUuid);
-
-    bleCharacteristicTx = await service.getCharacteristic("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
-    await bleCharacteristicTx.startNotifications();
-    bleCharacteristicTx.addEventListener("characteristicvaluechanged", handleBluetoothData);
-
-    bleCharacteristicRx = await service.getCharacteristic("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
-
-    const scaleLabel = bluetoothDevice.name || "Bluetooth Vaga";
-    let stat = document.getElementById("status");
-    stat.innerText = `${scaleLabel} povezana!`;
-    stat.style.backgroundColor = "#e8f8f5";
-    stat.style.color = "#27ae60";
-    document.getElementById("debugLog").innerText = `BLE povezan: ${scaleLabel}`;
-  } catch (error) {
-    console.error("Bluetooth greška:", error);
-    let stat = document.getElementById("status");
-    stat.innerText = (bluetoothDevice && bluetoothDevice.gatt && bluetoothDevice.gatt.connected)
-      ? `${bluetoothDevice.name || "Bluetooth Vaga"} povezana!`
-      : "Poveži Vagu";
-    alert("Greška pri Bluetooth povezivanju: " + error);
-  }
-}
 
     function onBluetoothDisconnected() {
       let stat = document.getElementById('status');
@@ -2515,25 +2468,30 @@ async function syncScaleCapacityOnConnect() {
         }
       }
     }
+
     async function tareScale() {
       cancelWorkflow();
-      tareOffset = rawWeight;
+      rawWeight = 0;
+      liveCurrentKg = 0;
       document.getElementById('weightVal').innerText = "0.000 kg";
       
       if (bleCharacteristicRx) {
         try {
-          const encoder = new TextEncoder();
-          await bleCharacteristicRx.writeValue(encoder.encode("T"));
+          await bleCharacteristicRx.writeValue(new TextEncoder().encode("T\n"));
         } catch (err) {
           console.error("Greška pri slanju Bluetooth Tare:", err);
         }
       } else if (port && port.writable) {
+        let writer = null;
         try {
-          let writer = port.writable.getWriter();
+          writer = port.writable.getWriter();
           await writer.write(new TextEncoder().encode("T\n"));
-          writer.releaseLock();
         } catch (err) {
           console.error("Greška pri slanju USB Tare:", err);
+        } finally {
+          if (writer) {
+            try { writer.releaseLock(); } catch (e) {}
+          }
         }
       }
     }
