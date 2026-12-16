@@ -258,7 +258,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 5.4)</h3>
+            <h3>Vaga i Kontrola (ver 5.5)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -356,41 +356,76 @@
     let cachedPickersGlobal = [];
     let currentTotalPickersLimit = parseInt(localStorage.getItem('savedTotalPickersLimit')) || 150;
 
-    let requestQueueChain = Promise.resolve();
 
-    function enqueuePostRequest(payloadObj, retries = 2) {
-      const task = () => {
-        const attempt = (remaining) => {
-          return fetch(WEB_APP_URL, {
-            method: "POST",
-            body: JSON.stringify(payloadObj)
-          })
-          .then(async (res) => {
-            if (!res.ok) {
-              throw new Error("HTTP status " + res.status);
-            }
-            const text = await res.text();
-            try {
-              return JSON.parse(text);
-            } catch (e) {
-              throw new Error("Neispravan JSON odgovor servera");
-            }
-          })
-          .catch((err) => {
-            if (remaining > 0) {
-              return new Promise((resolve) => setTimeout(resolve, 450)).then(() => attempt(remaining - 1));
-            }
-            throw err;
-          });
-        };
+const PARALLEL_READS = new Set(["getWorkersAndGroups", "getPickersData", "getAllMeasurements",
+  "getFinancialCloudData", "getMapFromCloud", "getBootstrap"]);
+const KEEP_BUNDLE = new Set(["saveFinancialCloudData", "saveMapToCloud", "getGlobalStats", "getNextCrateNumber", "login"]); // ne menjaju radnike/berače/merenja
+const REQUEST_TIMEOUT_MS = 30000;
+let requestQueueChain = Promise.resolve();
+let bundleCache = null;
 
-        return new Promise((resolve) => setTimeout(resolve, 60)).then(() => attempt(retries));
-      };
-
-      const nextPromise = requestQueueChain.then(task, task);
-      requestQueueChain = nextPromise.catch(() => {});
-      return nextPromise;
+function rawCall(payload, retry) {
+  const body = JSON.stringify(payload);
+  const once = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Server ne odgovara (isteklo vreme)")), REQUEST_TIMEOUT_MS);
+    const ok = (s) => { clearTimeout(timer); try { resolve(JSON.parse(s)); } catch (e) { reject(new Error("Neispravan JSON odgovor servera")); } };
+    const fail = (e) => { clearTimeout(timer); reject(e instanceof Error ? e : new Error((e && e.message) || String(e))); };
+    if (window.google && google.script && google.script.run) {
+      google.script.run.withSuccessHandler(ok).withFailureHandler(fail).apiDispatch(body);
+    } else {
+      fetch(WEB_APP_URL, { method: "POST", body })
+        .then(r => { if (!r.ok) throw new Error("HTTP status " + r.status); return r.text(); })
+        .then(ok, fail);
     }
+  });
+  // ponovni pokušaj samo za čitanja; upis se ne ponavlja (da se ne dupliraju gajbice)
+  return retry ? once().catch(() => new Promise(r => setTimeout(r, 400)).then(once)) : once();
+}
+
+function enqueuePostRequest(payload) {
+  if (PARALLEL_READS.has(payload.action)) return rawCall(payload, true);   // čitanja idu paralelno
+  if (!KEEP_BUNDLE.has(payload.action)) bundleCache = null;                // upis poništava keš
+  const p = requestQueueChain.then(() => rawCall(payload, false));         // upisi idu redom
+  requestQueueChain = p.catch(() => {});
+  return p;
+}
+
+/* jedan poziv umesto 4; vraća [radnici/grupe, berači, merenja, finansije] */
+function loadBundle(parts) {
+  const full = !parts;
+  if (full && bundleCache && Date.now() - bundleCache.t < 30000) {
+    return Promise.resolve([bundleCache.wg, bundleCache.pk, filterOutDeletedDays(bundleCache.ms), financialCloudState]);
+  }
+  return enqueuePostRequest({ action: "getBootstrap", parts: parts || null }).then(b => {
+    if (!b || !b.success) throw new Error((b && b.error) || "Server nije vratio podatke (da li je objavljena nova verzija?)");
+    if (b.fin && b.fin.success && b.fin.data) { Object.assign(financialCloudState, b.fin.data); persistLocalFinancialState(); }
+    const ms = (b.ms && b.ms.success) ? b.ms.measurements : [];
+    if (b.ms) { measurementsCache.data = ms; measurementsCache.timestamp = Date.now(); }
+    if (full) bundleCache = { t: Date.now(), wg: b.wg, pk: b.pk, ms: ms };
+    return [b.wg, b.pk, filterOutDeletedDays(ms), financialCloudState];
+  });
+}
+
+function showModalError(e) {
+  document.getElementById('modalBodyContent').innerHTML =
+    '<p style="color:#c0392b; font-weight:bold;">Greška: ' + String((e && e.message) || e).replace(/</g, '&lt;') + '</p>' +
+    '<button class="btn" style="background:#2980b9; margin-top:10px;" onclick="openMenuModal()">← Meni</button>';
+}
+
+function applyGlobalStats(d) {
+  if (!d) return;
+  const tag = normalizeDateTag(d.date);
+  const deleted = tag && (financialCloudState.deletedWorkDays || []).map(x => normalizeDateTag(x)).includes(tag);
+  document.getElementById('hdrDate').innerText = d.date || "-";
+  document.getElementById('hdrTotalKg').innerText = deleted ? "0.000" : ((parseFloat(d.totalNetKg || d.totalKg) || 0).toFixed(3));
+  document.getElementById('hdrTotalPickers').innerText = deleted ? 0 : (d.totalPickers || 0);
+}
+function loadGlobalStats() {
+  enqueuePostRequest({ action: "getGlobalStats" }).then(applyGlobalStats)
+    .catch(err => console.error("Greška pri učitavanju statistike:", err));
+}
+
+
 
     let financialCloudState = {
       dayPrices: JSON.parse(localStorage.getItem('savedDayPricesMap')) || {},
@@ -743,7 +778,7 @@
           document.getElementById('valPickerTotalKalo').innerText = (res.pickerTotalKalo || finalKaloKg).toFixed(3) + " kg";
           document.getElementById('valPickerRank').innerText = res.rankText || "Uspešno sačuvano";
           
-          loadGlobalStats();
+          if (res.stats) applyGlobalStats(res.stats); else loadGlobalStats();
         } else {
           alert("Greška: " + (res.error || "Neuspešno čuvanje"));
         }
@@ -760,17 +795,7 @@
       });
     }
 
-    function loadGlobalStats() {
-      enqueuePostRequest({ action: "getGlobalStats" }).then(d => {
-        if (d) {
-          let currentDateTag = normalizeDateTag(d.date);
-          let isDeletedToday = currentDateTag && (financialCloudState.deletedWorkDays || []).map(x => normalizeDateTag(x)).includes(currentDateTag);
-          document.getElementById('hdrDate').innerText = d.date || "-";
-          document.getElementById('hdrTotalKg').innerText = isDeletedToday ? "0.000" : ((parseFloat(d.totalNetKg || d.totalKg) || 0).toFixed(3));
-          document.getElementById('hdrTotalPickers').innerText = isDeletedToday ? 0 : (d.totalPickers || 0);
-        }
-      }).catch(err => console.error("Greška pri učitavanju statistike:", err));
-    }
+
 
     function openMenuModal() {
       document.getElementById('modalTitle').innerText = "Administracija";
@@ -837,10 +862,7 @@
       document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje berača...</p>`;
       document.getElementById('menuModal').style.display = 'flex';
 
-      Promise.all([
-        enqueuePostRequest({ action: "getWorkersAndGroups" }),
-        enqueuePostRequest({ action: "getPickersData" })
-      ])
+      loadBundle(["wg","pk"])
       .then(([resGroups, resPickers]) => {
         let groups = resGroups.success ? resGroups.groups : [];
         cachedPickersGlobal = resPickers.success ? resPickers.pickers : [];
@@ -911,7 +933,7 @@
         document.getElementById('modalBodyContent').innerHTML = html;
 
         setTimeout(() => renderBoxesGrid(currentTotalPickersLimit, cachedPickersGlobal), 60);
-      });
+      }).catch(showModalError);
     }
 
     function applyTotalPickersCount() {
@@ -1188,7 +1210,7 @@
           html += `</div>`;
         }
         document.getElementById('modalBodyContent').innerHTML = html;
-      });
+      }).catch(showModalError);
     }
 
     function saveWorker(roleType) {
@@ -1244,12 +1266,7 @@
       document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje izveštaja...</p>`;
       document.getElementById('menuModal').style.display = 'flex';
 
-      Promise.all([
-        enqueuePostRequest({ action: "getWorkersAndGroups" }),
-        enqueuePostRequest({ action: "getPickersData" }),
-        fetchAllMeasurementsCached(),
-        fetchFinancialCloudData()
-      ])
+      loadBundle()
       .then(([resWorkers, resPickers, measurements]) => {
         let groups = resWorkers.success ? resWorkers.groups : [];
         let pickers = resPickers.success ? resPickers.pickers : [];
@@ -1447,7 +1464,7 @@
         }
         html += listHtml + `</div>`;
         document.getElementById('modalBodyContent').innerHTML = html;
-      });
+      }).catch(showModalError);
     }
 
     function computeDayPayrollBreakdown(dateStr, groups, pickers, dayMeasurements, defaultGlobalPrice) {
@@ -1734,12 +1751,7 @@
       document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje obračuna (Cloud sinhronizacija)...</p>`;
       document.getElementById('menuModal').style.display = 'flex';
 
-      Promise.all([
-        enqueuePostRequest({ action: "getWorkersAndGroups" }),
-        enqueuePostRequest({ action: "getPickersData" }),
-        fetchAllMeasurementsCached(),
-        fetchFinancialCloudData()
-      ])
+      loadBundle()
       .then(([resGroups, resPickers, measurements, finCloud]) => {
         let groups = resGroups.success ? resGroups.groups : [];
         let workers = resGroups.success ? resGroups.workers : [];
@@ -2134,7 +2146,7 @@
         }
         html += listHtml + `</div>`;
         document.getElementById('modalBodyContent').innerHTML = html;
-      });
+      }).catch(showModalError);
     }
 
     function loadWindow4SubMenu() {
@@ -2426,7 +2438,7 @@
           });
         }
         document.getElementById('modalBodyContent').innerHTML = html;
-      });
+      }).catch(showModalError);
     }
 
     function promptAdminAction(actionType, measurementId, pickerNum, currentInputWeight, currentPrebranaWeight) {
@@ -2686,7 +2698,7 @@
         if (currentFarmsTab === 'dani') {
           updateAutoPrebranaKg();
         }
-      });
+      }).catch(showModalError);
     }
 
     function addNewFarm() {
