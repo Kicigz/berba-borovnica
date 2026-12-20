@@ -258,7 +258,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 5.7)</h3>
+            <h3>Vaga i Kontrola (ver 5.8)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -930,6 +930,9 @@ function loadGlobalStats() {
       .then(([resGroups, resPickers]) => {
         let groups = resGroups.success ? resGroups.groups : [];
         cachedPickersGlobal = resPickers.success ? resPickers.pickers : [];
+        window._leaderNumMap = {};
+        groups.forEach(g => { if (g.pickerNum) window._leaderNumMap[String(g.pickerNum)] = String(g.extra); });
+        cachedPickersGlobal = cachedPickersGlobal.filter(p => !window._leaderNumMap[String(p.pickerNum)]);
 
         let isGroupLeader = (loggedUser && loggedUser.role === 'grupovoda');
         let currentLeaderGroupNum = isGroupLeader ? loggedUser.extra : "";
@@ -965,7 +968,7 @@ function loadGlobalStats() {
           <h4>Raspored berača po grupama</h4>`;
 
         let groupedPickers = {};
-        groups.forEach(g => { groupedPickers[g.extra] = { leader: g.name, list: [] }; });
+        groups.forEach(g => { groupedPickers[g.extra] = { leader: g.name, leaderNum: g.pickerNum ? String(g.pickerNum) : '', list: [] }; });
         cachedPickersGlobal.forEach(p => {
           let gNum = String(p.groupNum);
           if (groupedPickers[gNum]) {
@@ -984,7 +987,10 @@ function loadGlobalStats() {
             <p style="font-size:12px; color:#666; margin:2px 0 8px 0;">Klikni na berača da ga obeležiš za brisanje:</p>
             <div class="picker-grid" id="groupPickersGrid_${gNum}">`;
 
-          if (groupData.list.length === 0) {
+          if (groupData.leaderNum) {
+            html += `<div class="picker-chip" style="background:#8e44ad; color:#fff; border-color:#8e44ad; cursor:default;" title="Broj grupovođe — automatski u grupi">${groupData.leaderNum} · vođa</div>`;
+          }
+          if (groupData.list.length === 0 && !groupData.leaderNum) {
             html += `<span style="font-size:13px; color:#95a5a6;">Nema berača.</span>`;
           } else {
             groupData.list.forEach(num => {
@@ -1024,8 +1030,10 @@ function loadGlobalStats() {
         <div class="pickers-grid-container">`;
 
       let unassignedCount = 0;
+      let leaderNums = window._leaderNumMap || {};
       for (let i = 1; i <= totalCount; i++) {
         let pNumStr = String(i);
+        if (leaderNums[pNumStr]) continue;
         let assignedGroup = assignedMap[pNumStr];
         
         if (!assignedGroup) {
