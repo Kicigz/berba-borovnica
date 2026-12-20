@@ -258,7 +258,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 5.9)</h3>
+            <h3>Vaga i Kontrola (ver 6.0)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -561,7 +561,7 @@ function loadGlobalStats() {
 
     function payrollSourceLabel(cfg) {
       const f = iso => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' : '';
-      if (cfg.source === 'own') return 'samo za ovaj dan';
+      if (cfg.source === 'own') return 'sačuvano';
       if (cfg.source === 'default') return 'važe od ' + f(cfg.sourceFrom);
       if (cfg.source === 'carried') return 'preuzeto od ' + f(cfg.sourceFrom);
       return 'nije podešeno';
@@ -1875,6 +1875,30 @@ function loadGlobalStats() {
       });
     }
 
+    /* izmene važe od ovog dana nadalje i ostaju do sledeće izmene */
+    function commitPayrollFromDate(dateStr, cfg) {
+      delete cfg.source; delete cfg.sourceFrom;
+      const iso = dateKeyToIso(dateStr);
+      if (!iso) {
+        financialCloudState.dayPayrollConfigs[dateStr] = cfg;
+        financialCloudState.dayPrices[dateStr] = cfg.kgPrice;
+        return true;
+      }
+      let laterOwn = Object.keys(financialCloudState.dayPayrollConfigs || {}).filter(k => { const ki = dateKeyToIso(k); return ki && ki > iso; });
+      let laterDefs = (financialCloudState.payrollDefaults || []).filter(d => d.from > iso);
+      if (laterOwn.length + laterDefs.length > 0 &&
+          !confirm("Izmene će važiti od " + dateStr + " nadalje i zameniće ranije snimljene cene za kasnije dane. Nastaviti?")) {
+        return false;
+      }
+      laterOwn.forEach(k => removeOwnPayroll(k));
+      removeOwnPayroll(dateStr);
+      let defs = (financialCloudState.payrollDefaults || []).filter(d => d.from < iso);
+      defs.push({ from: iso, cfg: cfg });
+      defs.sort((x, y) => x.from < y.from ? -1 : 1);
+      financialCloudState.payrollDefaults = defs;
+      return true;
+    }
+
     function addCrateCarrier(dateStr) {
       let nameEl = document.getElementById('newCarrierName_' + dateStr);
       let hoursEl = document.getElementById('newCarrierHours_' + dateStr);
@@ -1897,10 +1921,8 @@ function loadGlobalStats() {
         hourlyRate: hourlyRate
       });
 
-      financialCloudState.dayPayrollConfigs[dateStr] = updatedCfg;
-      financialCloudState.dayPrices[dateStr] = updatedCfg.kgPrice;
+      if (!commitPayrollFromDate(dateStr, updatedCfg)) return;
       window._keepPayrollOpen = { date: dateStr, sub: 'carriers' };
-
       saveFinancialCloudData().then(() => {
         loadWindow6(dateStr, null);
       });
@@ -1910,47 +1932,20 @@ function loadGlobalStats() {
       let updatedCfg = collectDayPayrollFormValues(dateStr);
       updatedCfg.crateCarriers = (updatedCfg.crateCarriers || []).filter(c => String(c.id) !== String(carrierId));
 
-      financialCloudState.dayPayrollConfigs[dateStr] = updatedCfg;
-      financialCloudState.dayPrices[dateStr] = updatedCfg.kgPrice;
+      if (!commitPayrollFromDate(dateStr, updatedCfg)) return;
       window._keepPayrollOpen = { date: dateStr, sub: 'carriers' };
-
       saveFinancialCloudData().then(() => {
         loadWindow6(dateStr, null);
       });
     }
 
-    /* scope 'forward' = standardne cene od ovog dana nadalje; 'day' = korekcija samo za ovaj dan */
-    function saveFullDayPayroll(dateStr, scope) {
+    function saveFullDayPayroll(dateStr) {
       let updatedCfg = collectDayPayrollFormValues(dateStr);
-      delete updatedCfg.source; delete updatedCfg.sourceFrom;
-      const iso = dateKeyToIso(dateStr);
-      let msg;
-
-      if (scope === 'forward' && iso) {
-        let prev = getDayPayrollConfig(dateStr, 0);
-        if (prev.source !== 'none' && !confirm("Nove cene će važiti od " + dateStr + " i za sve sledeće dane koji nemaju posebnu korekciju. Nastaviti?")) return;
-        removeOwnPayroll(dateStr);
-        let defs = (financialCloudState.payrollDefaults || []).filter(d => d.from !== iso);
-        defs.push({ from: iso, cfg: updatedCfg });
-        defs.sort((x, y) => x.from < y.from ? -1 : 1);
-        financialCloudState.payrollDefaults = defs;
-        msg = "Cene i satnice su sačuvane i važe od " + dateStr + " za sve sledeće dane.";
-      } else {
-        financialCloudState.dayPayrollConfigs[dateStr] = updatedCfg;
-        financialCloudState.dayPrices[dateStr] = updatedCfg.kgPrice;
-        msg = "Korekcija za dan " + dateStr + " je sačuvana (ostali dani ostaju nepromenjeni).";
-      }
-
+      if (!commitPayrollFromDate(dateStr, updatedCfg)) return;
       saveFinancialCloudData().then(() => {
-        alert(msg);
+        alert("Izmene su sačuvane i važe od " + dateStr + " nadalje, do sledeće izmene.");
         loadWindow6(dateStr, null);
       });
-    }
-
-    function revertDayPayroll(dateStr) {
-      if (!confirm("Vratiti dan " + dateStr + " na standardne cene i satnice?")) return;
-      removeOwnPayroll(dateStr);
-      saveFinancialCloudData().then(() => loadWindow6(dateStr, null));
     }
 
     function loadWindow6(selectedDate = null, selectedGroupNum = null) {
@@ -2174,9 +2169,7 @@ function loadGlobalStats() {
                 </div>
               </details>
               <div class="pay-btns">
-                <button class="btn" style="background:#27ae60;" onclick="saveFullDayPayroll('${selectedDate}', 'forward')">💾 Sačuvaj za ovaj i sve sledeće dane</button>
-                <button class="btn" style="background:#7f8c8d;" onclick="saveFullDayPayroll('${selectedDate}', 'day')">Samo za ovaj dan (korekcija)</button>
-                ${cfg.source === 'own' ? `<button class="btn" style="background:#8e44ad;" onclick="revertDayPayroll('${selectedDate}')">↩️ Vrati na standardne cene</button>` : ''}
+                <button class="btn" style="background:#27ae60;" onclick="saveFullDayPayroll('${selectedDate}')">💾 Snimi izmene</button>
               </div>
             </div>
           </details>
@@ -2284,9 +2277,23 @@ function loadGlobalStats() {
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersPayHtml = "";
+          if (targetGroup) {
+            let ownStats = ownNum ? (pickerStats[ownNum] || { kg: 0, crates: 0 }) : null;
+            let leaderCalcTxt = !lDet ? '' : (lDet.mode === 'hourly'
+              ? `${lDet.hours} h × ${lDet.hourlyRate} RSD`
+              : `${totalGroupKg.toFixed(3)} kg × ${lDet.kgPrice} RSD`);
+            pickersPayHtml += `<div style="background:#f5eef8; border:1px solid #8e44ad; border-radius:6px; padding:6px 10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px;">
+              <div><b>👥 ${targetGroup.name}</b> <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>${ownStats ? ` <span style="font-size:11px; color:#666;">(#${ownNum}, ${ownStats.crates}g, svoje: ${ownStats.kg.toFixed(3)} kg)</span>` : ''}</div>
+              <div style="text-align:right;">
+                <span style="font-size:11px; color:#7f8c8d;">${leaderCalcTxt}</span> |
+                <span style="color:#2980b9; font-weight:bold;">${leaderPayVal.toFixed(2)} RSD</span>
+              </div>
+            </div>`;
+          }
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { kg: 0, crates: 0 };
             let isLeaderNum = ownNum && String(p.pickerNum) === ownNum;
+            if (isLeaderNum) return;
             let billableKg = stats.kg * calc.deductionFactor;
             let pay = isLeaderNum ? 0 : ((cfg.pickersMode === 'hourly')
               ? ((parseFloat(cfg.pickersHours) || 0) * (parseFloat(cfg.pickersHourlyRate) || 0))
