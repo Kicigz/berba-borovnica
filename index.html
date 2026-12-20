@@ -258,7 +258,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 5.5)</h3>
+            <h3>Vaga i Kontrola (ver 5.6)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -434,7 +434,8 @@ function loadGlobalStats() {
       deletedWorkDays: JSON.parse(localStorage.getItem('savedDeletedWorkDays')) || [],
       farmsList: JSON.parse(localStorage.getItem('savedFarmsList')) || [],
       hladnjacaDays: JSON.parse(localStorage.getItem('hladnjacaDaysData')) || [],
-      farmsPayments: JSON.parse(localStorage.getItem('savedFarmsPayments')) || []
+      farmsPayments: JSON.parse(localStorage.getItem('savedFarmsPayments')) || [],
+      formerLeaders: JSON.parse(localStorage.getItem('savedFormerLeaders')) || []
     };
 
     function normalizeDateTag(val) {
@@ -448,6 +449,53 @@ function loadGlobalStats() {
         return s + ".";
       }
       return s;
+    }
+
+
+    function isAdminUser() { return !!(loggedUser && loggedUser.role === 'admin'); }
+
+    function groupKeyOf(g, idx) { return String(g.pin || g.extra || idx); }
+
+    /* tekuće grupe + grupovođe koji su beležili merenja tog dana, a više nisu u Dozvolama (obrisani) */
+    function withHistoricalGroups(groups, dayMeas) {
+      const out = (groups || []).slice();
+      const known = new Set(out.map(g => String(g.name || '').trim()));
+      const former = financialCloudState.formerLeaders || [];
+      const seen = {};
+      (dayMeas || []).forEach(m => {
+        const ln = String(m.leaderName || '').trim();
+        if (!ln || ln === '-' || known.has(ln)) return;
+        if (!seen[ln]) seen[ln] = '';
+        if (m.groupNum) seen[ln] = String(m.groupNum);
+      });
+      Object.keys(seen).forEach(ln => {
+        const f = former.find(x => String(x.name).trim() === ln);
+        out.push({
+          name: ln,
+          pin: f ? String(f.pin) : 'h_' + ln.replace(/[^A-Za-z0-9]/g, '_'),
+          extra: seen[ln] || (f ? String(f.groupNum) : '-'),
+          role: 'grupovoda', permissions: [], historical: true
+        });
+      });
+      return out;
+    }
+
+    /* merenja grupe: po imenu grupovođe zapisanom u trenutku merenja (ne po trenutnom spisku berača) */
+    function groupMeasOf(g, pickers, dayMeas) {
+      const nm = String(g.name || '').trim();
+      const pn = g.historical ? null : new Set((pickers || []).filter(p => String(p.groupNum) === String(g.extra)).map(p => String(p.pickerNum)));
+      return (dayMeas || []).filter(m => {
+        const ln = String(m.leaderName || '').trim();
+        if (ln && ln !== '-') return ln === nm;
+        return pn ? pn.has(String(m.pickerNum)) : false;
+      });
+    }
+
+    function groupPickerNumsOf(g, pickers, gMeas) {
+      const s = new Set();
+      if (!g.historical) (pickers || []).filter(p => String(p.groupNum) === String(g.extra)).forEach(p => s.add(String(p.pickerNum)));
+      (gMeas || []).forEach(m => s.add(String(m.pickerNum)));
+      return Array.from(s);
     }
 
     function getDayPayrollConfig(dateStr, defaultKgPrice) {
@@ -482,6 +530,7 @@ function loadGlobalStats() {
       localStorage.setItem('savedFarmsList', JSON.stringify(financialCloudState.farmsList));
       localStorage.setItem('hladnjacaDaysData', JSON.stringify(financialCloudState.hladnjacaDays));
       localStorage.setItem('savedFarmsPayments', JSON.stringify(financialCloudState.farmsPayments));
+      localStorage.setItem('savedFormerLeaders', JSON.stringify(financialCloudState.formerLeaders || []));
     }
 
     function fetchFinancialCloudData() {
@@ -495,6 +544,7 @@ function loadGlobalStats() {
           financialCloudState.farmsList = res.data.farmsList || financialCloudState.farmsList;
           financialCloudState.hladnjacaDays = res.data.hladnjacaDays || financialCloudState.hladnjacaDays;
           financialCloudState.farmsPayments = res.data.farmsPayments || financialCloudState.farmsPayments;
+          financialCloudState.formerLeaders = res.data.formerLeaders || financialCloudState.formerLeaders || [];
           persistLocalFinancialState();
         }
         return financialCloudState;
@@ -584,6 +634,7 @@ function loadGlobalStats() {
     }
 
     function deleteHarvestDayCompletely(dateStr, returnToWindow = '6') {
+      if (!isAdminUser()) { alert("Brisanje dana je dozvoljeno samo administratoru."); return; }
       let cleanDate = normalizeDateTag(dateStr);
       if (!confirm(`Da li ste sigurni da želite da obrišete ceo dan (${cleanDate})? Biće uklonjen iz obračuna dana, izveštaja o branju i evidencije merenja.`)) {
         return;
@@ -620,9 +671,17 @@ function loadGlobalStats() {
 
       persistLocalFinancialState();
 
-      enqueuePostRequest({ action: "deleteHarvestDay", dateStr: cleanDate })
+      let delFailed = false;
+      enqueuePostRequest({ action: "deleteHarvestDay", dateStr: cleanDate, adminPin: loggedUser.pin })
         .catch(() => ({ success: true }))
-        .then(() => saveFinancialCloudData())
+        .then(res => {
+          if (res && res.success === false) {
+            delFailed = true;
+            alert(res.error || "Brisanje nije dozvoljeno.");
+            return fetchFinancialCloudData();
+          }
+          return saveFinancialCloudData();
+        })
         .then(() => {
           clearMeasurementsCache();
           loadGlobalStats();
@@ -809,7 +868,8 @@ function loadGlobalStats() {
         { id: "4", label: "4. Zasad i mapa" },
         { id: "5", label: "5. Izmene merenja na vagi" },
         { id: "6", label: "6. Troškovi (berači)" },
-        { id: "7", label: "7. Prihodi od prodaje" }
+        { id: "7", label: "7. Prihodi od prodaje" },
+        { id: "8", label: "8. Ukupan rezultat i dobit" }
       ];
 
       menuItems.forEach(item => {
@@ -853,6 +913,7 @@ function loadGlobalStats() {
       if (num === '5') { loadWindow5(); return; }
       if (num === '6') { loadWindow6(); return; }
       if (num === '7') { loadWindow7(); return; }
+      if (num === '8') { loadWindow8(); return; }
     }
 
     let selectedPickersCache = new Set();
@@ -1126,6 +1187,7 @@ function loadGlobalStats() {
       .then(res => {
         let workers = res.workers || [];
         let groups = res.groups || [];
+        window._lastLeaderGroups = groups;
 
         let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3 style="margin:0; font-size:18px;">👥 Registracija i Dozvole</h3>
@@ -1145,7 +1207,8 @@ function loadGlobalStats() {
           { id: "4c", label: "4c. Predefinisanje mapa" },
           { id: "5", label: "5. Izmene merenja" },
           { id: "6", label: "6. Obračun dana" },
-          { id: "7", label: "7. Obračun za hladnjaču" }
+          { id: "7", label: "7. Obračun za hladnjaču" },
+          { id: "8", label: "8. Ukupan rezultat i dobit" }
         ];
 
         if (activeTab === 'vaga') {
@@ -1202,7 +1265,10 @@ function loadGlobalStats() {
             html += `<div class="mobile-card-item">
               <div class="mobile-card-header">
                 <span>👥 Grupa ${g.extra} — ${g.name} [PIN: ${g.pin}]</span>
-                <button class="btn-action btn-del" onclick="deleteWorkerRecord('${g.pin}', '${g.extra}')">Obriši</button>
+                <span style="display:flex; gap:6px;">
+                  <button class="btn-action btn-edit" onclick="changeLeaderNumber('${g.pin}', '${g.extra}')">Izmeni broj</button>
+                  <button class="btn-action btn-del" onclick="deleteLeaderRecord('${g.pin}', '${g.extra}')">Obriši</button>
+                </span>
               </div>
               <div style="font-size:13px; color:#666;">Dozvole: ${g.permissions ? g.permissions.join(', ') : 'Nema'}</div>
             </div>`;
@@ -1211,6 +1277,50 @@ function loadGlobalStats() {
         }
         document.getElementById('modalBodyContent').innerHTML = html;
       }).catch(showModalError);
+    }
+
+    function deleteLeaderRecord(pin, groupNum) {
+      const g = (window._lastLeaderGroups || []).find(x => String(x.pin) === String(pin));
+      const nm = g ? String(g.name) : '';
+      if (!confirm("Obrisati grupovođu " + nm + "?\n\nNjegovi učinci i obračuni iz prethodnih dana ostaju sačuvani pod njegovim imenom. Briše se samo njegov nalog i trenutni spisak berača te grupe.")) return;
+
+      if (!Array.isArray(financialCloudState.formerLeaders)) financialCloudState.formerLeaders = [];
+      if (!financialCloudState.formerLeaders.some(x => String(x.pin) === String(pin) && String(x.name) === nm)) {
+        financialCloudState.formerLeaders.push({ name: nm, pin: String(pin), groupNum: String(groupNum) });
+      }
+
+      saveFinancialCloudData()
+      .then(() => enqueuePostRequest({ action: "deleteWorkerOrGroup", pin: pin }))
+      .then(res => {
+        if (!res || !res.success) {
+          alert((res && res.error) || "Greška pri brisanju grupovođe.");
+          return null;
+        }
+        return enqueuePostRequest({ action: "deleteGroupAndItsPickers", groupNum: groupNum });
+      })
+      .then(res2 => {
+        if (res2) {
+          loadWindow2(currentAdminTab);
+          loadGlobalStats();
+        }
+      });
+    }
+
+    function changeLeaderNumber(pin, oldNum) {
+      let v = prompt("Unesite novi broj grupe (trenutni: " + oldNum + "):", oldNum);
+      if (v === null) return;
+      let n = v.trim();
+      if (!/^\d+$/.test(n)) { alert("Broj grupe mora biti ceo broj."); return; }
+      if (n === String(oldNum)) return;
+      enqueuePostRequest({ action: "changeLeaderGroupNumber", pin: pin, newNum: n })
+      .then(res => {
+        if (res && res.success) {
+          loadWindow2(currentAdminTab);
+          loadGlobalStats();
+        } else {
+          alert((res && res.error) || "Greška pri izmeni broja grupe.");
+        }
+      });
     }
 
     function saveWorker(roleType) {
@@ -1227,6 +1337,10 @@ function loadGlobalStats() {
         document.querySelectorAll('.leader-perm-chk:checked').forEach(chk => selectedPerms.push(chk.value));
       }
       if (!name || !pin || !extra) { alert("Popunite sva polja!"); return; }
+      if (roleType === 'grupovoda') {
+        let clash = (window._lastLeaderGroups || []).find(g => String(g.extra) === String(extra) && String(g.pin) !== String(pin));
+        if (clash) { alert("Grupu broj " + extra + " već vodi " + clash.name + ". Prvo obrišite tog grupovođu ili izaberite drugi broj."); return; }
+      }
 
       enqueuePostRequest({
         action: "saveWorkerOrGroup",
@@ -1279,11 +1393,9 @@ function loadGlobalStats() {
           let totalDayKalo = 0;
           let totalDayPickersCount = 0;
 
-          groups.forEach(g => {
-            let gPickers = pickers.filter(p => String(p.groupNum) === String(g.extra));
-            totalDayPickersCount += gPickers.length;
-            let pNums = gPickers.map(p => p.pickerNum);
-            let gMeas = dayMeasurements.filter(m => pNums.includes(String(m.pickerNum)));
+          withHistoricalGroups(groups, dayMeasurements).forEach(g => {
+            let gMeas = groupMeasOf(g, pickers, dayMeasurements);
+            totalDayPickersCount += groupPickerNumsOf(g, pickers, gMeas).length;
             totalDayKg += gMeas.reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
             totalDayInputKg += gMeas.reduce((sum, m) => sum + (parseFloat(m.inputWeight) || (parseFloat(m.weight) + parseFloat(m.kalo || 0)) || 0), 0);
             totalDayKalo += gMeas.reduce((sum, m) => sum + (parseFloat(m.kalo) || 0), 0);
@@ -1292,7 +1404,7 @@ function loadGlobalStats() {
           let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
             <h3 style="margin:0; font-size:17px;">📊 Izveštaj za dan: ${selectedDate}</h3>
             <div style="display:flex; gap:6px;">
-              <button class="btn" style="background:#c0392b; width:auto; padding:6px 10px; font-size:12px;" onclick="deleteHarvestDayCompletely('${selectedDate}', '3')">🗑️ Obriši dan</button>
+              ${isAdminUser() ? `<button class="btn" style="background:#c0392b; width:auto; padding:6px 10px; font-size:12px;" onclick="deleteHarvestDayCompletely('${selectedDate}', '3')">🗑️ Obriši dan</button>` : ''}
               <button class="btn" style="background:#34495e; width:auto; padding:6px 12px; font-size:12px;" onclick="loadWindow3(null, null)">← Nazad na dane</button>
             </div>
           </div>
@@ -1311,18 +1423,17 @@ function loadGlobalStats() {
           <div class="report-card-grid">`;
 
           let cardsHtml = "";
-          groups.forEach(g => {
+          withHistoricalGroups(groups, dayMeasurements).forEach((g, gi) => {
             let groupNum = g.extra;
             let leaderName = g.name;
-            let groupPickers = pickers.filter(p => String(p.groupNum) === String(groupNum));
-            let pickerNums = groupPickers.map(p => p.pickerNum);
-            let groupMeasurements = dayMeasurements.filter(m => pickerNums.includes(String(m.pickerNum)));
+            let groupMeasurements = groupMeasOf(g, pickers, dayMeasurements);
+            let groupPickers = groupPickerNumsOf(g, pickers, groupMeasurements).map(n => ({ pickerNum: n }));
             
             let totalGroupKg = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
             let totalGroupInputKg = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.inputWeight) || (parseFloat(m.weight) + parseFloat(m.kalo || 0)) || 0), 0);
             let totalGroupKalo = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.kalo) || 0), 0);
 
-            cardsHtml += `<div class="report-group-card" onclick="loadWindow3('${selectedDate}', '${groupNum}')">
+            cardsHtml += `<div class="report-group-card" onclick="loadWindow3('${selectedDate}', '${groupKeyOf(g, gi)}')">
               <div style="font-size:15px; font-weight:bold; color:#2c3e50; margin-bottom:2px;">Grupa ${groupNum} (${leaderName})</div>
               <div style="font-size:13px; color:#555; display:flex; justify-content:space-between;">
                 <span>👥 ${groupPickers.length} berača</span>
@@ -1341,10 +1452,9 @@ function loadGlobalStats() {
 
         if (selectedDate !== null && selectedGroupNum !== null) {
           let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
-          let targetGroup = groups.find(g => String(g.extra) === String(selectedGroupNum));
-          let groupPickers = pickers.filter(p => String(p.groupNum) === String(selectedGroupNum));
-          let pickerNums = groupPickers.map(p => p.pickerNum);
-          let groupMeasurements = dayMeasurements.filter(m => pickerNums.includes(String(m.pickerNum)));
+          let targetGroup = withHistoricalGroups(groups, dayMeasurements).find((g, gi) => groupKeyOf(g, gi) === String(selectedGroupNum));
+          let groupMeasurements = targetGroup ? groupMeasOf(targetGroup, pickers, dayMeasurements) : [];
+          let groupPickers = targetGroup ? groupPickerNumsOf(targetGroup, pickers, groupMeasurements).map(n => ({ pickerNum: n })) : [];
           
           let totalGroupKg = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
           let totalGroupInputKg = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.inputWeight) || (parseFloat(m.weight) + parseFloat(m.kalo || 0)) || 0), 0);
@@ -1365,7 +1475,7 @@ function loadGlobalStats() {
           });
 
           let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <h3 style="margin:0; font-size:16px;">📊 Grupa ${selectedGroupNum} (${targetGroup ? targetGroup.name : ''}) — ${selectedDate}</h3>
+            <h3 style="margin:0; font-size:16px;">📊 Grupa ${targetGroup ? targetGroup.extra : selectedGroupNum} (${targetGroup ? targetGroup.name : ''}) — ${selectedDate}</h3>
             <button class="btn" style="background:#34495e; width:auto; padding:6px 12px; font-size:12px;" onclick="loadWindow3('${selectedDate}', null)">← Nazad</button>
           </div>
           <div class="section-card" style="padding:10px 14px; margin-bottom:10px; border: 2px solid #2980b9;">
@@ -1497,18 +1607,15 @@ function loadGlobalStats() {
       let leadersDetails = [];
       let leadersPay = 0;
 
-      groups.forEach((g, idx) => {
-        let leaderKey = String(g.pin || g.extra || idx);
+      withHistoricalGroups(groups, dayMeasurements).forEach((g, idx) => {
+        let leaderKey = groupKeyOf(g, idx);
         let lCfg = cfg.leaders[leaderKey] || {
           mode: 'kg',
           kgPrice: pickerKgPrice,
           hours: 8,
           hourlyRate: 0
         };
-        let gPickers = pickers.filter(p => String(p.groupNum) === String(g.extra));
-        let pNums = gPickers.map(p => String(p.pickerNum));
-        let gKg = dayMeasurements
-          .filter(m => pNums.includes(String(m.pickerNum)))
+        let gKg = groupMeasOf(g, pickers, dayMeasurements)
           .reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
 
         let mode = lCfg.mode === 'hourly' ? 'hourly' : 'kg';
@@ -1764,6 +1871,7 @@ function loadGlobalStats() {
           let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
           let calc = computeDayPayrollBreakdown(selectedDate, groups, pickers, dayMeasurements, defaultGlobalPrice);
           let cfg = calc.cfg;
+          window._cachedGroupsForPayroll = withHistoricalGroups(groups, dayMeasurements);
 
           let leadersHtml = "";
           if (calc.leadersDetails.length === 0) {
@@ -1844,7 +1952,7 @@ function loadGlobalStats() {
           let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
             <h3 style="margin:0; font-size:17px;">💰 Obračun dana: ${selectedDate}</h3>
             <div style="display:flex; gap:6px;">
-              <button class="btn" style="background:#c0392b; width:auto; padding:6px 10px; font-size:12px;" onclick="deleteHarvestDayCompletely('${selectedDate}', '6')">🗑️ Obriši dan</button>
+              ${isAdminUser() ? `<button class="btn" style="background:#c0392b; width:auto; padding:6px 10px; font-size:12px;" onclick="deleteHarvestDayCompletely('${selectedDate}', '6')">🗑️ Obriši dan</button>` : ''}
               <button class="btn" style="background:#34495e; width:auto; padding:6px 12px; font-size:12px;" onclick="loadWindow6(null, null)">← Nazad na dane</button>
             </div>
           </div>
@@ -1937,12 +2045,11 @@ function loadGlobalStats() {
           <div class="report-card-grid">`;
 
           let cardsHtml = "";
-          groups.forEach((g, idx) => {
+          withHistoricalGroups(groups, dayMeasurements).forEach((g, idx) => {
             let groupNum = g.extra;
             let leaderName = g.name;
-            let groupPickers = pickers.filter(p => String(p.groupNum) === String(groupNum));
-            let pickerNums = groupPickers.map(p => p.pickerNum);
-            let groupMeasurements = dayMeasurements.filter(m => pickerNums.includes(String(m.pickerNum)));
+            let groupMeasurements = groupMeasOf(g, pickers, dayMeasurements);
+            let groupPickers = groupPickerNumsOf(g, pickers, groupMeasurements).map(n => ({ pickerNum: n }));
             let totalGroupKg = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
 
             let groupPickersPay = 0;
@@ -1952,11 +2059,11 @@ function loadGlobalStats() {
               groupPickersPay = (totalGroupKg * calc.deductionFactor) * calc.kgPrice;
             }
 
-            let leaderKey = String(g.pin || g.extra || idx);
+            let leaderKey = groupKeyOf(g, idx);
             let lDet = calc.leadersDetails.find(x => x.key === leaderKey);
             let leaderPayVal = lDet ? lDet.pay : 0;
 
-            cardsHtml += `<div class="report-group-card" onclick="loadWindow6('${selectedDate}', '${groupNum}')">
+            cardsHtml += `<div class="report-group-card" onclick="loadWindow6('${selectedDate}', '${groupKeyOf(g, idx)}')">
               <div style="font-size:15px; font-weight:bold; color:#2c3e50; margin-bottom:2px;">Grupa ${groupNum} (${leaderName})</div>
               <div style="display:flex; justify-content:space-between; font-size:13px; color:#2c3e50;">
                 <span>👥 ${groupPickers.length} berača</span>
@@ -1975,10 +2082,9 @@ function loadGlobalStats() {
 
         if (selectedDate !== null && selectedGroupNum !== null) {
           let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
-          let targetGroup = groups.find(g => String(g.extra) === String(selectedGroupNum));
-          let groupPickers = pickers.filter(p => String(p.groupNum) === String(selectedGroupNum));
-          let pickerNums = groupPickers.map(p => p.pickerNum);
-          let groupMeasurements = dayMeasurements.filter(m => pickerNums.includes(String(m.pickerNum)));
+          let targetGroup = withHistoricalGroups(groups, dayMeasurements).find((g, gi) => groupKeyOf(g, gi) === String(selectedGroupNum));
+          let groupMeasurements = targetGroup ? groupMeasOf(targetGroup, pickers, dayMeasurements) : [];
+          let groupPickers = targetGroup ? groupPickerNumsOf(targetGroup, pickers, groupMeasurements).map(n => ({ pickerNum: n })) : [];
           let totalGroupKg = groupMeasurements.reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
 
           let calc = computeDayPayrollBreakdown(selectedDate, groups, pickers, dayMeasurements, defaultGlobalPrice);
@@ -1991,7 +2097,7 @@ function loadGlobalStats() {
             groupPickersPay = (totalGroupKg * calc.deductionFactor) * calc.kgPrice;
           }
 
-          let lDet = calc.leadersDetails.find(x => String(x.groupNum) === String(selectedGroupNum));
+          let lDet = calc.leadersDetails.find(x => String(x.key) === String(selectedGroupNum));
           let leaderPayVal = lDet ? lDet.pay : 0;
           let totalGroupPay = groupPickersPay + leaderPayVal;
 
@@ -2004,7 +2110,7 @@ function loadGlobalStats() {
             }
           });
 
-          let viberText = `*Obračun berbe — ${selectedDate} - Grupa ${selectedGroupNum} (${targetGroup ? targetGroup.name : ''})*%0A` +
+          let viberText = `*Obračun berbe — ${selectedDate} - Grupa ${targetGroup ? targetGroup.extra : selectedGroupNum} (${targetGroup ? targetGroup.name : ''})*%0A` +
                           `Ukupno prebrano: ${totalGroupKg.toFixed(3)} kg%0A` +
                           `Berači (${cfg.pickersMode === 'hourly' ? 'satnica' : `po kg, -${calc.deductionPct}%`}): ${groupPickersPay.toFixed(2)} RSD%0A` +
                           `Grupovođa (${lDet && lDet.mode === 'hourly' ? 'satnica' : 'po kg'}): ${leaderPayVal.toFixed(2)} RSD%0A` +
@@ -2013,7 +2119,7 @@ function loadGlobalStats() {
 
           let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
             <div style="display:flex; align-items:center; gap:8px;">
-              <h3 style="margin:0; font-size:15px;">💰 Grupa ${selectedGroupNum} (${targetGroup ? targetGroup.name : ''}) — ${selectedDate}</h3>
+              <h3 style="margin:0; font-size:15px;">💰 Grupa ${targetGroup ? targetGroup.extra : selectedGroupNum} (${targetGroup ? targetGroup.name : ''}) — ${selectedDate}</h3>
               <a href="${viberUrl}" class="btn-action" style="background:#7360f2; padding:4px 10px; font-size:11px; text-decoration:none; display:inline-flex; align-items:center; gap:4px;">💬 Viber</a>
             </div>
             <button class="btn" style="background:#34495e; width:auto; padding:6px 12px; font-size:12px;" onclick="loadWindow6('${selectedDate}', null)">← Nazad</button>
@@ -2140,7 +2246,7 @@ function loadGlobalStats() {
                   <span style="color:#2980b9; font-weight:bold; font-size:14px; margin-left:6px;">[${calc.totalPay.toFixed(0)} RSD]</span>
                 </div>
               </div>
-              <button class="btn-action btn-del" onclick="event.stopPropagation(); deleteHarvestDayCompletely('${d}', '6')">Obriši dan</button>
+              ${isAdminUser() ? `<button class="btn-action btn-del" onclick="event.stopPropagation(); deleteHarvestDayCompletely('${d}', '6')">Obriši dan</button>` : ''}
             </div>`;
           });
         }
@@ -2480,6 +2586,155 @@ function loadGlobalStats() {
         }
         else { alert(res.error || "Pogrešan PIN!"); }
       });
+    }
+
+    function loadWindow8() {
+      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje ukupnog rezultata berbe...</p>`;
+      document.getElementById('menuModal').style.display = 'flex';
+
+      loadBundle()
+      .then(([resGroups, resPickers, measurements, finCloud]) => {
+        let groups = resGroups.success ? resGroups.groups : [];
+        let workers = resGroups.success ? resGroups.workers : [];
+        window._cachedGroupsForPayroll = groups;
+        window._cachedWorkersForPayroll = workers;
+        let pickers = resPickers.success ? resPickers.pickers : [];
+        let defaultGlobalPrice = parseFloat(localStorage.getItem('savedPricePerKg')) || 120.0;
+        const canon = d => normalizeDateTag(d).replace(/\.$/, '');
+        const fmt = n => (Math.round(n * 100) / 100).toLocaleString('sr-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const fmtKg = n => n.toLocaleString('sr-RS', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+        // dani berbe — isto kao u Modulu 6, da zbir troškova bude identičan
+        let daysMap = {};
+        measurements.forEach(m => {
+          let d = m.normalizedDate || m.dateStr || "Nepoznat datum";
+          if (!daysMap[d]) daysMap[d] = { meas: [] };
+          daysMap[d].meas.push(m);
+        });
+        let deletedSet = new Set((finCloud.deletedWorkDays || []).map(d => normalizeDateTag(d)));
+        (Array.isArray(finCloud.manualWorkDays) ? finCloud.manualWorkDays : []).forEach(md => {
+          let norm = normalizeDateTag(md);
+          if (norm && !deletedSet.has(norm) && !daysMap[norm]) daysMap[norm] = { meas: [] };
+        });
+
+        let rows = {};
+        const getRow = d => rows[d] || (rows[d] = { date: d, inputKg: 0, kg: 0, kalo: 0, crates: 0, cost: 0, revenue: 0, revenueNoVat: 0, otkupKg: 0 });
+        let allPickers = new Set();
+        let tot = { pickersPay: 0, leadersPay: 0, scalePay: 0, carriersPay: 0 };
+
+        Object.keys(daysMap).forEach(key => {
+          let meas = daysMap[key].meas;
+          let calc = computeDayPayrollBreakdown(key, groups, pickers, meas, defaultGlobalPrice);
+          let r = getRow(canon(key));
+          meas.forEach(m => {
+            let w = parseFloat(m.weight) || 0;
+            let k = parseFloat(m.kalo) || 0;
+            r.kg += w; r.kalo += k; r.inputKg += (parseFloat(m.inputWeight) || (w + k)); r.crates++;
+            allPickers.add(String(m.pickerNum));
+          });
+          r.cost += calc.totalPay;
+          tot.pickersPay += calc.pickersPay;
+          tot.leadersPay += calc.leadersPay;
+          tot.scalePay += calc.scaleWorkersPay;
+          tot.carriersPay += calc.carriersPay;
+        });
+
+        // prihodi — isto kao u Modulu 7 (otkupni list × cena + PDV)
+        let farms = finCloud.farmsList || [];
+        (finCloud.hladnjacaDays || []).forEach(d => {
+          let dt = d.datum || d.date || "";
+          if (!dt || deletedSet.has(normalizeDateTag(dt))) return;
+          let farm = farms[d.farmIndex];
+          let pdv = farm ? (parseFloat(farm.pdv) || 8) : 8;
+          let otkup = parseFloat(d.otkup) || 0;
+          let cena = parseFloat(d.cena) || 0;
+          let r = getRow(canon(dt));
+          r.otkupKg += otkup;
+          r.revenueNoVat += otkup * cena;
+          r.revenue += otkup * cena * (1 + pdv / 100);
+        });
+
+        let list = Object.values(rows).sort((a, b) => {
+          let pA = a.date.split('.'), pB = b.date.split('.');
+          if (pA.length === 3 && pB.length === 3) return new Date(pB[2], pB[1] - 1, pB[0]) - new Date(pA[2], pA[1] - 1, pA[0]);
+          return b.date.localeCompare(a.date);
+        });
+
+        let T = list.reduce((t, r) => {
+          t.inputKg += r.inputKg; t.kg += r.kg; t.kalo += r.kalo; t.cost += r.cost;
+          t.revenue += r.revenue; t.revenueNoVat += r.revenueNoVat; t.otkupKg += r.otkupKg;
+          return t;
+        }, { inputKg: 0, kg: 0, kalo: 0, cost: 0, revenue: 0, revenueNoVat: 0, otkupKg: 0 });
+        let paid = (finCloud.farmsPayments || []).reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+        let profit = T.revenue - T.cost;
+        let profitNoVat = T.revenueNoVat - T.cost;
+        let col = v => v >= 0 ? '#27ae60' : '#c0392b';
+
+        let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0; font-size:17px;">📈 Ukupan rezultat berbe i dobit</h3>
+          <button class="btn" style="background:#34495e; width:auto; padding:6px 12px; font-size:12px;" onclick="openMenuModal()">← Meni</button>
+        </div>
+
+        <div class="section-card" style="border:2px solid ${col(profit)}; background:#fdfefe; padding:12px 14px; margin-bottom:10px;">
+          <h4 style="margin:0 0 6px 0; font-size:15px; color:${col(profit)};">💵 Dobit (prihod sa PDV − troškovi)</h4>
+          <div style="font-size:24px; font-weight:bold; color:${col(profit)};">${fmt(profit)} RSD</div>
+          <div style="font-size:13px; color:#555; margin-top:6px; display:flex; flex-direction:column; gap:2px;">
+            <div>Dobit bez PDV-a: <b style="color:${col(profitNoVat)};">${fmt(profitNoVat)} RSD</b></div>
+            <div>Dobit po prebranom kg: <b>${T.kg > 0 ? fmt(profit / T.kg) : '0,00'} RSD</b></div>
+          </div>
+        </div>
+
+        <div class="section-card" style="border:2px solid #27ae60; background:#e8f8f5; padding:10px 14px; margin-bottom:10px;">
+          <h4 style="color:#27ae60; margin:0 0 6px 0; font-size:15px;">🌟 Učinak berbe (Moduli 3 i 5)</h4>
+          <div style="font-size:14px; color:#2c3e50; display:flex; flex-direction:column; gap:3px;">
+            <div>Dana berbe: <b>${list.filter(r => r.crates > 0).length}</b> &nbsp;|&nbsp; Berača: <b>${allPickers.size}</b></div>
+            <div>Ubrano: <b>${fmtKg(T.inputKg)} kg</b></div>
+            <div>Prebrano: <b style="color:#27ae60;">${fmtKg(T.kg)} kg</b></div>
+            <div>Kalo: <b style="color:#e74c3c;">${fmtKg(T.kalo)} kg</b></div>
+            <div>Količina sa otkupnih listova: <b>${fmtKg(T.otkupKg)} kg</b></div>
+          </div>
+        </div>
+
+        <div class="section-card" style="border:2px solid #e67e22; background:#fef5e7; padding:10px 14px; margin-bottom:10px;">
+          <h4 style="color:#e67e22; margin:0 0 6px 0; font-size:15px;">💰 Troškovi (Modul 6)</h4>
+          <div style="font-size:14px; color:#2c3e50; display:flex; flex-direction:column; gap:3px;">
+            <div>Berači: <b>${fmt(tot.pickersPay)} RSD</b></div>
+            <div>Grupovođe: <b>${fmt(tot.leadersPay)} RSD</b></div>
+            <div>Radnici na vagi: <b>${fmt(tot.scalePay)} RSD</b></div>
+            <div>Nosači gajbica: <b>${fmt(tot.carriersPay)} RSD</b></div>
+            <div style="border-top:1px dashed #d5a36a; padding-top:4px; margin-top:2px;">Ukupni troškovi: <b style="color:#c0392b; font-size:16px;">${fmt(T.cost)} RSD</b>${T.kg > 0 ? ` <span style="font-size:12px; color:#666;">(${fmt(T.cost / T.kg)} RSD po prebranom kg)</span>` : ''}</div>
+          </div>
+        </div>
+
+        <div class="section-card" style="border:2px solid #2980b9; background:#eaf2f8; padding:10px 14px; margin-bottom:10px;">
+          <h4 style="color:#2980b9; margin:0 0 6px 0; font-size:15px;">❄️ Prihodi (Modul 7)</h4>
+          <div style="font-size:14px; color:#2c3e50; display:flex; flex-direction:column; gap:3px;">
+            <div>Prihod bez PDV-a: <b>${fmt(T.revenueNoVat)} RSD</b></div>
+            <div>Ukupan prihod (sa PDV): <b style="color:#2980b9; font-size:16px;">${fmt(T.revenue)} RSD</b></div>
+            <div>Do sada uplaćeno: <b style="color:#27ae60;">${fmt(paid)} RSD</b></div>
+            <div>Preostalo za naplatu: <b style="color:${T.revenue - paid > 0 ? '#e74c3c' : '#27ae60'};">${fmt(T.revenue - paid)} RSD</b></div>
+          </div>
+        </div>
+
+        <p style="font-size:13px; color:#666; margin:0 0 6px 0;">Rezultat po danima:</p>`;
+
+        if (list.length === 0) {
+          html += `<p style="text-align:center; color:#7f8c8d; font-size:14px;">Nema podataka o berbi.</p>`;
+        } else {
+          list.forEach(r => {
+            let p = r.revenue - r.cost;
+            html += `<div class="mobile-card-item" style="border-left:6px solid ${col(p)};">
+              <div class="mobile-card-header"><span>📅 ${r.date}</span><span style="color:${col(p)}; font-weight:bold;">${fmt(p)} RSD</span></div>
+              <div style="font-size:13px; color:#444; display:flex; flex-direction:column; gap:2px;">
+                <div>Prebrano: <b>${fmtKg(r.kg)} kg</b> (kalo ${fmtKg(r.kalo)} kg)</div>
+                <div>Trošak: <b style="color:#c0392b;">${fmt(r.cost)} RSD</b></div>
+                <div>Prihod (sa PDV): <b style="color:#2980b9;">${fmt(r.revenue)} RSD</b>${r.otkupKg > 0 ? ` <span style="color:#666;">(otkup ${fmtKg(r.otkupKg)} kg)</span>` : ''}</div>
+              </div>
+            </div>`;
+          });
+        }
+        document.getElementById('modalBodyContent').innerHTML = html;
+      }).catch(showModalError);
     }
 
     let currentFarmsTab = 'dani';
@@ -2830,6 +3085,7 @@ function loadGlobalStats() {
         }
 
         if (res.success) {
+          res.pin = pinToSend;
           loggedUser = res;
           document.getElementById('hdrUser').innerText = res.name + " (" + res.role.toUpperCase() + ")";
           document.getElementById('loginScreen').style.display = 'none';
