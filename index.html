@@ -258,7 +258,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.0)</h3>
+            <h3>Vaga i Kontrola (ver 6.1)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -357,7 +357,7 @@
     let currentTotalPickersLimit = parseInt(localStorage.getItem('savedTotalPickersLimit')) || 150;
 
 
-const PARALLEL_READS = new Set(["getWorkersAndGroups", "getPickersData", "getAllMeasurements",
+const PARALLEL_READS = new Set(["getWorkersAndGroups", "getPickersData", "getAllMeasurements", "getMeasurementLog",
   "getFinancialCloudData", "getMapFromCloud", "getBootstrap"]);
 const KEEP_BUNDLE = new Set(["saveFinancialCloudData", "saveMapToCloud", "getGlobalStats", "getNextCrateNumber", "login"]); // ne menjaju radnike/berače/merenja
 const REQUEST_TIMEOUT_MS = 30000;
@@ -2667,11 +2667,39 @@ function loadGlobalStats() {
       document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje merenja...</p>`;
       document.getElementById('menuModal').style.display = 'flex';
 
-      fetchAllMeasurementsCached(true).then(measurements => {
+      Promise.all([
+        fetchAllMeasurementsCached(true),
+        enqueuePostRequest({ action: "getMeasurementLog" }).catch(() => ({ success: false }))
+      ]).then(([measurements, logRes]) => {
+        const log = (logRes && logRes.success && Array.isArray(logRes.log)) ? logRes.log : [];
+        const esc = t => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const kg = n => (parseFloat(n) || 0).toFixed(3);
+        const byTxt = l => l.by ? ' (' + esc(l.by) + ')' : '';
+
+        let editsByKey = {};
+        log.filter(l => l.action === 'izmena').slice().reverse().forEach(l => {
+          let key = l.mTime + '|' + l.crateId + '|' + l.pickerNum;
+          (editsByKey[key] = editsByKey[key] || []).push(l);
+        });
+
         let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3 style="margin:0; font-size:18px;">⚙️ Izmene i pregled merenja</h3>
           <button class="btn" style="background:#34495e; width:auto; padding:8px 12px; font-size:13px;" onclick="openMenuModal()">← Meni</button>
         </div>`;
+
+        if (log.length > 0) {
+          html += `<details open style="border:1px solid #f0b27a; background:#fef9e7; border-radius:8px; padding:6px 10px; margin-bottom:10px;">
+            <summary style="cursor:pointer; font-weight:bold; font-size:14px; color:#935116;">📝 Evidencija izmena i brisanja (${log.length})</summary>
+            <div style="max-height:190px; overflow-y:auto; margin-top:6px; font-size:12px; color:#444; display:flex; flex-direction:column; gap:5px;">`;
+          log.forEach(l => {
+            if (l.action === 'brisanje') {
+              html += `<div>🗑️ <b>Obrisano ${esc(l.time)}</b>${byTxt(l)}: berač #${esc(l.pickerNum)}, gajbica ${esc(l.crateId)}, merenje od ${esc(l.mTime)} — prebrano ${kg(l.oldWeight)} kg, ukupno ${kg(l.oldInput)} kg</div>`;
+            } else {
+              html += `<div>✏️ <b>Izmenjeno ${esc(l.time)}</b>${byTxt(l)}: berač #${esc(l.pickerNum)}, gajbica ${esc(l.crateId)}, merenje od ${esc(l.mTime)} — prebrano ${kg(l.oldWeight)} → ${kg(l.newWeight)} kg, ukupno ${kg(l.oldInput)} → ${kg(l.newInput)} kg</div>`;
+            }
+          });
+          html += `</div></details>`;
+        }
 
         if (measurements.length === 0) {
           html += `<p style="text-align:center; color:#7f8c8d; margin-top:20px;">Nema zabeleženih merenja za izmenu.</p>`;
@@ -2680,6 +2708,8 @@ function loadGlobalStats() {
             let w = parseFloat(item.weight) || 0;
             let k = parseFloat(item.kalo) || 0;
             let inp = parseFloat(item.inputWeight) || (w + k);
+            let edits = editsByKey[item.time + '|' + item.crateId + '|' + item.pickerNum] || [];
+            let notes = edits.map(l => `<div style="margin-top:6px; background:#fef9e7; border-left:3px solid #f39c12; padding:4px 8px; font-size:12px; color:#7d5a00;">✏️ Izmenjeno ${esc(l.time)}${byTxt(l)}: prebrano ${kg(l.oldWeight)} → ${kg(l.newWeight)} kg, ukupno ${kg(l.oldInput)} → ${kg(l.newInput)} kg</div>`).join('');
 
             html += `<div class="mobile-card-item">
               <div class="mobile-card-header">
@@ -2690,9 +2720,10 @@ function loadGlobalStats() {
                 <span style="color:#27ae60;">Prebrano: <b>${w.toFixed(3)} kg</b></span>
                 <span style="color:#e74c3c;">Kalo: <b>${k.toFixed(3)} kg</b></span>
               </div>
+              ${notes}
               <div class="mobile-card-actions">
-                <button class="btn-action btn-edit" onclick="promptAdminAction('edit', '${item.id}', '${item.pickerNum}', '${inp}', '${w}')">Izmeni merenje</button>
-                <button class="btn-action btn-del" onclick="promptAdminAction('delete', '${item.id}', '${item.pickerNum}', '${inp}', '${w}')">Obriši merenje</button>
+                <button class="btn-action btn-edit" onclick="modifyMeasurementAction('edit', '${item.id}', '${item.pickerNum}', '${item.crateId}', '${inp}', '${w}')">Izmeni merenje</button>
+                <button class="btn-action btn-del" onclick="modifyMeasurementAction('delete', '${item.id}', '${item.pickerNum}', '${item.crateId}', '${inp}', '${w}')">Obriši merenje</button>
               </div>
             </div>`;
           });
@@ -2701,44 +2732,45 @@ function loadGlobalStats() {
       }).catch(showModalError);
     }
 
-    function promptAdminAction(actionType, measurementId, pickerNum, currentInputWeight, currentPrebranaWeight) {
-      let adminPin = prompt(`Unesite ADMINISTRATIVNI PIN za potvrdu:`, "");
-      if (adminPin === null || !adminPin.trim()) return;
-
+    function modifyMeasurementAction(actionType, measurementId, pickerNum, crateId, currentInputWeight, currentPrebranaWeight) {
       let newInp = null;
       let newPreb = null;
 
       if (actionType === 'edit') {
         let inputStr = prompt("Unesite novu UKUPNO ubranu količinu (kg):", currentInputWeight);
         if (inputStr === null) return;
-        newInp = parseFloat(inputStr);
+        newInp = parseFloat(String(inputStr).replace(',', '.'));
 
         let prebStr = prompt("Unesite novu PREBRANU količinu (kg):", currentPrebranaWeight);
         if (prebStr === null) return;
-        newPreb = parseFloat(prebStr);
+        newPreb = parseFloat(String(prebStr).replace(',', '.'));
 
         if (isNaN(newInp) || isNaN(newPreb)) {
           alert("Unesite validne brojeve!");
           return;
         }
+      } else {
+        if (!confirm("Obrisati merenje berača #" + pickerNum + " (gajbica " + crateId + ")? Brisanje će biti upisano u evidenciju.")) return;
       }
 
-      enqueuePostRequest({ 
-        action: "verifyAdminAndModifyMeasurement", 
-        adminPin: adminPin.trim(),
+      enqueuePostRequest({
+        action: "modifyMeasurement",
         measurementId: measurementId,
+        pickerNum: pickerNum,
+        crateId: crateId,
         actionType: actionType,
         newInputWeight: newInp,
-        newWeight: newPreb
+        newWeight: newPreb,
+        by: (loggedUser && loggedUser.name) ? loggedUser.name : ''
       })
       .then(res => {
-        if (res.success) { 
+        if (res && res.success) {
           clearMeasurementsCache();
           loadGlobalStats();
-          alert("Uspešno izmenjeno!"); 
-          loadWindow5(); 
+          loadWindow5();
+        } else {
+          alert((res && res.error) || "Greška pri izmeni merenja.");
         }
-        else { alert(res.error || "Pogrešan PIN!"); }
       });
     }
 
