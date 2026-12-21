@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.2)</h3>
+            <h3>Vaga i Kontrola (ver 6.3)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -312,7 +312,7 @@
           <hr style="border: 0; border-top: 1px solid #ddd; margin: 10px 0;">
           <div><b>Danas ubrao:</b> <span id="valPickerTotalKg" class="highlight-total">0.000 kg</span></div>
           <div><b>Danas kalo:</b> <span id="valPickerTotalKalo" style="color: #e74c3c; font-weight: bold; font-size: 20px;">0.000 kg</span></div>
-          <div><b>Plasman među svim beračima (cela berba):</b><div id="valPickerRank" class="rank-grid"><span style="font-size:13px; color:#777; grid-column:1 / -1;">-</span></div></div>
+          <div><b>Plasman među beračima danas:</b><div id="valPickerRank" class="rank-grid"><span style="font-size:13px; color:#777; grid-column:1 / -1;">-</span></div></div>
         </div>
         <div id="noPickerMsg" style="color: #7f8c8d; text-align: center; margin-top: 15px; font-size: 16px;">Skenirajte QR kod berača.</div>
       </div>
@@ -510,19 +510,27 @@ function loadGlobalStats() {
       return '';
     }
 
-    const RANK_LEGEND = '<div style="font-size:11px; color:#666; margin:0 0 6px 0;">🟩 prvih 60% &nbsp;🟨 sledećih 30% — plasman cele berbe (kg, kalo i prosek po gajbici, broj gajbica)</div>';
+    const RANK_LEGEND = '<div style="font-size:11px; color:#666; margin:0 0 6px 0;">🟩 prvih 60% &nbsp;🟨 sledećih 30% — plasman tog dana (kg, kalo i prosek po gajbici, broj gajbica)</div>';
 
-    /* naslovna strana: statistika po beraču i danu sa servera + lokalni dodaci od poslednjeg osvežavanja */
-    let rankStore = { days: null, t: 0, loading: null, extra: [], seq: 0 };
+    /* naslovna strana: plasman samo za današnji dan (svaki dan iznova) */
+    let rankStore = { today: null, date: '', t: 0, loading: null, extra: [], seq: 0 };
+
+    function localTodayStr() {
+      const d = new Date();
+      return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear();
+    }
 
     function ensureRankStats() {
-      if (rankStore.days && Date.now() - rankStore.t < 300000) return Promise.resolve();
+      const sameDay = rankStore.date === localTodayStr();
+      if (rankStore.today && sameDay && Date.now() - rankStore.t < 300000) return Promise.resolve();
       if (rankStore.loading) return rankStore.loading;
       const snap = rankStore.seq;
       rankStore.loading = enqueuePostRequest({ action: "getPickerDayStats" })
         .then(res => {
           if (res && res.success) {
-            rankStore.days = res.stats || {};
+            if (rankStore.date && rankStore.date !== res.date) rankStore.extra = [];
+            rankStore.today = res.stats || {};
+            rankStore.date = res.date || localTodayStr();
             rankStore.t = Date.now();
             rankStore.extra = rankStore.extra.filter(e => e.seq > snap);
           }
@@ -533,17 +541,12 @@ function loadGlobalStats() {
     }
 
     function currentRankStats() {
-      const deleted = new Set((financialCloudState.deletedWorkDays || []).map(d => normalizeDateTag(d)));
       const st = {};
-      const days = rankStore.days || {};
-      Object.keys(days).forEach(pn => {
-        Object.keys(days[pn]).forEach(d => {
-          if (deleted.has(normalizeDateTag(d))) return;
-          const e = days[pn][d];
-          const s = st[pn] || (st[pn] = { kg: 0, kalo: 0, crates: 0 });
-          s.kg += e.kg; s.kalo += e.kalo; s.crates += e.c;
-        });
-      });
+      const deleted = (financialCloudState.deletedWorkDays || []).map(d => normalizeDateTag(d));
+      if (!deleted.includes(normalizeDateTag(rankStore.date))) {
+        const t = rankStore.today || {};
+        Object.keys(t).forEach(pn => { st[pn] = { kg: t[pn].kg, kalo: t[pn].kalo, crates: t[pn].c }; });
+      }
       rankStore.extra.forEach(e => {
         const s = st[e.picker] || (st[e.picker] = { kg: 0, kalo: 0, crates: 0 });
         s.kg += e.kg; s.kalo += e.kalo; s.crates += 1;
@@ -563,7 +566,7 @@ function loadGlobalStats() {
         const r = computeRankings(currentRankStats());
         const me = r.byPicker[pn];
         if (!me) {
-          el.innerHTML = '<span style="font-size:13px; color:#777; grid-column:1 / -1;">Berač još nema merenja.</span>';
+          el.innerHTML = '<span style="font-size:13px; color:#777; grid-column:1 / -1;">Berač danas još nema merenja.</span>';
           return;
         }
         el.innerHTML = RANK_METRICS.map(mt => {
@@ -1690,7 +1693,7 @@ function loadGlobalStats() {
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersHtml = "";
-          let zoneMap3 = pickerBestZoneMap(measurements);
+          let zoneMap3 = pickerBestZoneMap(dayMeasurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { inputKg: 0, kg: 0, kalo: 0, crates: 0 };
             pickersHtml += `<div class="picker-detail-row" style="display:flex; justify-content:space-between; align-items:center; ${zoneRowStyle(zoneMap3[String(p.pickerNum)])}">
@@ -2428,7 +2431,7 @@ function loadGlobalStats() {
               </div>
             </div>`;
           }
-          let zoneMap6 = pickerBestZoneMap(measurements);
+          let zoneMap6 = pickerBestZoneMap(dayMeasurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { kg: 0, crates: 0 };
             let isLeaderNum = ownNum && String(p.pickerNum) === ownNum;
