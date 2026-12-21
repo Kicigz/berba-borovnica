@@ -75,6 +75,11 @@
     .info-content { font-size: 18px; line-height: 1.8; text-align: left; background: #f8f9fa; padding: 16px; border-radius: 12px; border: 1px solid #e9ecef; }
     .highlight-picker { font-size: 28px; color: #c0392b; font-weight: bold; }
     .highlight-total { font-size: 22px; color: #27ae60; font-weight: bold; }
+    .rank-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px; }
+    .rk-cell { border-radius:8px; padding:6px 6px; text-align:center; }
+    .rk-t { font-size:11px; line-height:1.2; font-weight:bold; }
+    .rk-v { font-size:20px; font-weight:bold; line-height:1.25; }
+    .rk-s { font-size:11px; }
     .rank-badge { font-size: 16px; color: #2980b9; font-weight: bold; background: #eaf2f8; padding: 6px 10px; border-radius: 6px; display: inline-block; margin-top: 4px; }
 
     .weight-box { background: #34495e; color: white; padding: 16px; border-radius: 12px; margin-bottom: 12px; text-align: center; }
@@ -258,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.1)</h3>
+            <h3>Vaga i Kontrola (ver 6.2)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -307,7 +312,7 @@
           <hr style="border: 0; border-top: 1px solid #ddd; margin: 10px 0;">
           <div><b>Danas ubrao:</b> <span id="valPickerTotalKg" class="highlight-total">0.000 kg</span></div>
           <div><b>Danas kalo:</b> <span id="valPickerTotalKalo" style="color: #e74c3c; font-weight: bold; font-size: 20px;">0.000 kg</span></div>
-          <div><b>Plasman (Ukupno kg i kalo):</b><br><div id="valPickerRank" class="rank-badge">-</div></div>
+          <div><b>Plasman među svim beračima (cela berba):</b><div id="valPickerRank" class="rank-grid"><span style="font-size:13px; color:#777; grid-column:1 / -1;">-</span></div></div>
         </div>
         <div id="noPickerMsg" style="color: #7f8c8d; text-align: center; margin-top: 15px; font-size: 16px;">Skenirajte QR kod berača.</div>
       </div>
@@ -357,7 +362,7 @@
     let currentTotalPickersLimit = parseInt(localStorage.getItem('savedTotalPickersLimit')) || 150;
 
 
-const PARALLEL_READS = new Set(["getWorkersAndGroups", "getPickersData", "getAllMeasurements", "getMeasurementLog",
+const PARALLEL_READS = new Set(["getWorkersAndGroups", "getPickersData", "getAllMeasurements", "getMeasurementLog", "getPickerDayStats",
   "getFinancialCloudData", "getMapFromCloud", "getBootstrap"]);
 const KEEP_BUNDLE = new Set(["saveFinancialCloudData", "saveMapToCloud", "getGlobalStats", "getNextCrateNumber", "login"]); // ne menjaju radnike/berače/merenja
 const REQUEST_TIMEOUT_MS = 30000;
@@ -438,6 +443,135 @@ function loadGlobalStats() {
       formerLeaders: JSON.parse(localStorage.getItem('savedFormerLeaders')) || [],
       payrollDefaults: JSON.parse(localStorage.getItem('savedPayrollDefaults')) || []
     };
+
+
+    /* ===== plasman berača: prvih 60% zeleno, sledećih 30% žuto, poslednjih 10% crveno ===== */
+    const RANK_COLORS = {
+      green:  { bg: '#27ae60', fg: '#ffffff' },
+      yellow: { bg: '#f1c40f', fg: '#2c3e50' },
+      red:    { bg: '#e74c3c', fg: '#ffffff' }
+    };
+    const RANK_METRICS = [
+      { id: 'kg',      label: 'Ukupno ubrano',        val: s => s.kg,               higher: true,  fmt: v => v.toFixed(3) + ' kg' },
+      { id: 'avgKalo', label: 'Prosečan kalo / gajbici', val: s => s.kalo / s.crates, higher: false, fmt: v => v.toFixed(3) + ' kg' },
+      { id: 'crates',  label: 'Broj gajbica',         val: s => s.crates,           higher: true,  fmt: v => String(v) },
+      { id: 'avgKg',   label: 'Prosek kg / gajbici',  val: s => s.kg / s.crates,    higher: true,  fmt: v => v.toFixed(3) + ' kg' }
+    ];
+
+    function rankZone(rank, n) {
+      if (rank <= Math.ceil(n * 60 / 100)) return 'green';
+      if (rank <= Math.ceil(n * 90 / 100)) return 'yellow';
+      return 'red';
+    }
+
+    function buildRankStats(meas) {
+      const st = {};
+      (meas || []).forEach(m => {
+        const k = String(m.pickerNum);
+        const s = st[k] || (st[k] = { kg: 0, kalo: 0, crates: 0 });
+        s.kg += parseFloat(m.weight) || 0;
+        s.kalo += parseFloat(m.kalo) || 0;
+        s.crates++;
+      });
+      return st;
+    }
+
+    function computeRankings(stats) {
+      const nums = Object.keys(stats).filter(k => stats[k].crates > 0);
+      const n = nums.length;
+      const byPicker = {};
+      nums.forEach(k => { byPicker[k] = {}; });
+      RANK_METRICS.forEach(mt => {
+        const vals = nums.map(k => ({ k: k, v: mt.val(stats[k]) }));
+        vals.forEach(a => {
+          let better = 0;
+          vals.forEach(b => { if (mt.higher ? b.v > a.v + 1e-9 : b.v < a.v - 1e-9) better++; });
+          const rank = better + 1;
+          byPicker[a.k][mt.id] = { rank: rank, zone: rankZone(rank, n), value: a.v };
+        });
+      });
+      return { n: n, byPicker: byPicker };
+    }
+
+    /* boja berača u modulima 3 i 6: najbolja zona među četiri pokazatelja (crvena se ne boji) */
+    function pickerBestZoneMap(meas) {
+      const r = computeRankings(buildRankStats(meas));
+      const out = {};
+      Object.keys(r.byPicker).forEach(k => {
+        const zs = RANK_METRICS.map(m => r.byPicker[k][m.id].zone);
+        out[k] = zs.includes('green') ? 'green' : (zs.includes('yellow') ? 'yellow' : 'red');
+      });
+      return out;
+    }
+
+    function zoneRowStyle(zone) {
+      if (zone === 'green') return 'background:#d5f5e3; border-left:5px solid #27ae60;';
+      if (zone === 'yellow') return 'background:#fcf3cf; border-left:5px solid #f1c40f;';
+      return '';
+    }
+
+    const RANK_LEGEND = '<div style="font-size:11px; color:#666; margin:0 0 6px 0;">🟩 prvih 60% &nbsp;🟨 sledećih 30% — plasman cele berbe (kg, kalo i prosek po gajbici, broj gajbica)</div>';
+
+    /* naslovna strana: statistika po beraču i danu sa servera + lokalni dodaci od poslednjeg osvežavanja */
+    let rankStore = { days: null, t: 0, loading: null, extra: [], seq: 0 };
+
+    function ensureRankStats() {
+      if (rankStore.days && Date.now() - rankStore.t < 300000) return Promise.resolve();
+      if (rankStore.loading) return rankStore.loading;
+      const snap = rankStore.seq;
+      rankStore.loading = enqueuePostRequest({ action: "getPickerDayStats" })
+        .then(res => {
+          if (res && res.success) {
+            rankStore.days = res.stats || {};
+            rankStore.t = Date.now();
+            rankStore.extra = rankStore.extra.filter(e => e.seq > snap);
+          }
+        })
+        .catch(() => {})
+        .then(() => { rankStore.loading = null; });
+      return rankStore.loading;
+    }
+
+    function currentRankStats() {
+      const deleted = new Set((financialCloudState.deletedWorkDays || []).map(d => normalizeDateTag(d)));
+      const st = {};
+      const days = rankStore.days || {};
+      Object.keys(days).forEach(pn => {
+        Object.keys(days[pn]).forEach(d => {
+          if (deleted.has(normalizeDateTag(d))) return;
+          const e = days[pn][d];
+          const s = st[pn] || (st[pn] = { kg: 0, kalo: 0, crates: 0 });
+          s.kg += e.kg; s.kalo += e.kalo; s.crates += e.c;
+        });
+      });
+      rankStore.extra.forEach(e => {
+        const s = st[e.picker] || (st[e.picker] = { kg: 0, kalo: 0, crates: 0 });
+        s.kg += e.kg; s.kalo += e.kalo; s.crates += 1;
+      });
+      return st;
+    }
+
+    function renderPickerRanking(pickerNum) {
+      const el = document.getElementById('valPickerRank');
+      if (!el) return;
+      const pn = pickerNum ? String(pickerNum) : '';
+      el.dataset.picker = pn;
+      if (!pn) { el.innerHTML = '<span style="font-size:13px; color:#777; grid-column:1 / -1;">-</span>'; return; }
+      el.innerHTML = '<span style="font-size:13px; color:#777; grid-column:1 / -1;">Računam plasman...</span>';
+      ensureRankStats().then(() => {
+        if (el.dataset.picker !== pn) return;
+        const r = computeRankings(currentRankStats());
+        const me = r.byPicker[pn];
+        if (!me) {
+          el.innerHTML = '<span style="font-size:13px; color:#777; grid-column:1 / -1;">Berač još nema merenja.</span>';
+          return;
+        }
+        el.innerHTML = RANK_METRICS.map(mt => {
+          const x = me[mt.id], c = RANK_COLORS[x.zone];
+          return `<div class="rk-cell" style="background:${c.bg}; color:${c.fg};"><div class="rk-t">${mt.label}</div><div class="rk-v">${x.rank} od ${r.n}</div><div class="rk-s">${mt.fmt(x.value)}</div></div>`;
+        }).join('');
+      });
+    }
 
     function normalizeDateTag(val) {
       if (!val) return "";
@@ -797,6 +931,7 @@ function loadGlobalStats() {
           let activeSector = getActiveSectorForLeader(leaderNameStr);
 
           document.getElementById('valPicker').innerText = pendingPickerNum;
+          renderPickerRanking(pendingPickerNum);
           document.getElementById('valCrate').innerText = "#" + assignedCrateNumber;
           document.getElementById('valLeader').innerText = leaderNameStr;
           document.getElementById('valSector').innerText = activeSector;
@@ -848,6 +983,7 @@ function loadGlobalStats() {
 
       let finalPrebranaKg = liveCurrentKg;
       let finalKaloKg = Math.max(0, lockedInputWeight - finalPrebranaKg);
+      let savedPickerNum = pendingPickerNum;
 
       document.getElementById('valConfirmedInput').innerText = finalPrebranaKg.toFixed(3) + " kg";
       document.getElementById('valBadFruit').innerText = finalKaloKg.toFixed(3) + " kg";
@@ -874,7 +1010,8 @@ function loadGlobalStats() {
           document.getElementById('valSector').innerText = getActiveSectorForLeader(leaderNameStr);
           document.getElementById('valPickerTotalKg').innerText = (res.pickerTotalKg || finalPrebranaKg).toFixed(3) + " kg";
           document.getElementById('valPickerTotalKalo').innerText = (res.pickerTotalKalo || finalKaloKg).toFixed(3) + " kg";
-          document.getElementById('valPickerRank').innerText = res.rankText || "Uspešno sačuvano";
+          rankStore.extra.push({ seq: ++rankStore.seq, picker: String(savedPickerNum), kg: finalPrebranaKg, kalo: finalKaloKg });
+          renderPickerRanking(savedPickerNum);
           
           if (res.stats) applyGlobalStats(res.stats); else loadGlobalStats();
         } else {
@@ -1549,13 +1686,14 @@ function loadGlobalStats() {
             </div>
           </div>
           <div class="section-card" style="padding:10px;">
-            <h4 style="margin:0 0 6px 0; font-size:14px;">Učinak po beračima</h4>`;
+            <h4 style="margin:0 0 6px 0; font-size:14px;">Učinak po beračima</h4>${RANK_LEGEND}`;
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersHtml = "";
+          let zoneMap3 = pickerBestZoneMap(measurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { inputKg: 0, kg: 0, kalo: 0, crates: 0 };
-            pickersHtml += `<div class="picker-detail-row" style="display:flex; justify-content:space-between; align-items:center;">
+            pickersHtml += `<div class="picker-detail-row" style="display:flex; justify-content:space-between; align-items:center; ${zoneRowStyle(zoneMap3[String(p.pickerNum)])}">
               <div><b style="font-size:14px; color:#2c3e50;">#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span>${(targetGroup && leaderOwnNum(targetGroup) === String(p.pickerNum)) ? ' <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>' : ''}</div>
               <div style="text-align:right; font-size:13px;">
                 <span>Ukupno: <b>${stats.inputKg.toFixed(3)} kg</b></span> | 
@@ -2273,7 +2411,7 @@ function loadGlobalStats() {
             </div>
           </div>
           <div class="section-card" style="padding:10px;">
-            <h4 style="margin:0 0 6px 0; font-size:14px;">Berači u grupi (${cfg.pickersMode === 'hourly' ? 'Na satnicu' : `Po kg, umanjenje ${calc.deductionPct}%`})</h4>`;
+            <h4 style="margin:0 0 6px 0; font-size:14px;">Berači u grupi (${cfg.pickersMode === 'hourly' ? 'Na satnicu' : `Po kg, umanjenje ${calc.deductionPct}%`})</h4>${RANK_LEGEND}`;
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersPayHtml = "";
@@ -2290,6 +2428,7 @@ function loadGlobalStats() {
               </div>
             </div>`;
           }
+          let zoneMap6 = pickerBestZoneMap(measurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { kg: 0, crates: 0 };
             let isLeaderNum = ownNum && String(p.pickerNum) === ownNum;
@@ -2299,7 +2438,7 @@ function loadGlobalStats() {
               ? ((parseFloat(cfg.pickersHours) || 0) * (parseFloat(cfg.pickersHourlyRate) || 0))
               : (billableKg * calc.kgPrice));
             
-            pickersPayHtml += `<div style="background:white; border:1px solid #dcdde1; border-radius:6px; padding:6px 10px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; font-size:13px;">
+            pickersPayHtml += `<div style="background:white; border:1px solid #dcdde1; border-radius:6px; padding:6px 10px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; font-size:13px; ${zoneRowStyle(zoneMap6[String(p.pickerNum)])}">
               <div><b>#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span>${isLeaderNum ? ' <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa (plaća se posebno)</span>' : ''}</div>
               <div style="text-align:right;">
                 <span style="color:#27ae60; font-weight:bold;">${stats.kg.toFixed(3)} kg</span>
@@ -2766,6 +2905,7 @@ function loadGlobalStats() {
       .then(res => {
         if (res && res.success) {
           clearMeasurementsCache();
+          rankStore.t = 0;
           loadGlobalStats();
           loadWindow5();
         } else {
