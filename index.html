@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.3)</h3>
+            <h3>Vaga i Kontrola (ver 6.4)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -493,24 +493,22 @@ function loadGlobalStats() {
       return { n: n, byPicker: byPicker };
     }
 
-    /* boja berača u modulima 3 i 6: najbolja zona među četiri pokazatelja (crvena se ne boji) */
-    function pickerBestZoneMap(meas) {
+    /* boja berača u modulima 3 i 6: samo plasman po ubranim kilogramima tog dana */
+    function pickerKgZoneMap(meas) {
       const r = computeRankings(buildRankStats(meas));
       const out = {};
-      Object.keys(r.byPicker).forEach(k => {
-        const zs = RANK_METRICS.map(m => r.byPicker[k][m.id].zone);
-        out[k] = zs.includes('green') ? 'green' : (zs.includes('yellow') ? 'yellow' : 'red');
-      });
+      Object.keys(r.byPicker).forEach(k => { out[k] = r.byPicker[k].kg.zone; });
       return out;
     }
 
     function zoneRowStyle(zone) {
       if (zone === 'green') return 'background:#d5f5e3; border-left:5px solid #27ae60;';
       if (zone === 'yellow') return 'background:#fcf3cf; border-left:5px solid #f1c40f;';
+      if (zone === 'red') return 'background:#fadbd8; border-left:5px solid #e74c3c;';
       return '';
     }
 
-    const RANK_LEGEND = '<div style="font-size:11px; color:#666; margin:0 0 6px 0;">🟩 prvih 60% &nbsp;🟨 sledećih 30% — plasman tog dana (kg, kalo i prosek po gajbici, broj gajbica)</div>';
+    const RANK_LEGEND = '<div style="font-size:11px; color:#666; margin:0 0 6px 0;">🟩 prvih 60% &nbsp;🟨 sledećih 30% &nbsp;🟥 poslednjih 10% — plasman tog dana po ubranim kilogramima</div>';
 
     /* naslovna strana: plasman samo za današnji dan (svaki dan iznova) */
     let rankStore = { today: null, date: '', t: 0, loading: null, extra: [], seq: 0 };
@@ -1693,7 +1691,7 @@ function loadGlobalStats() {
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersHtml = "";
-          let zoneMap3 = pickerBestZoneMap(dayMeasurements);
+          let zoneMap3 = pickerKgZoneMap(dayMeasurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { inputKg: 0, kg: 0, kalo: 0, crates: 0 };
             pickersHtml += `<div class="picker-detail-row" style="display:flex; justify-content:space-between; align-items:center; ${zoneRowStyle(zoneMap3[String(p.pickerNum)])}">
@@ -2431,7 +2429,7 @@ function loadGlobalStats() {
               </div>
             </div>`;
           }
-          let zoneMap6 = pickerBestZoneMap(dayMeasurements);
+          let zoneMap6 = pickerKgZoneMap(dayMeasurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { kg: 0, crates: 0 };
             let isLeaderNum = ownNum && String(p.pickerNum) === ownNum;
