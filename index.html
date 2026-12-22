@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.6)</h3>
+            <h3>Vaga i Kontrola (ver 6.7)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -2556,20 +2556,20 @@ function loadGlobalStats() {
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersPayHtml = "";
+          let zoneMap6 = pickerKgZoneMap(dayMeasurements);
           if (targetGroup) {
             let ownStats = ownNum ? (pickerStats[ownNum] || { kg: 0, crates: 0 }) : null;
             let leaderCalcTxt = !lDet ? '' : (lDet.mode === 'hourly'
               ? `${lDet.hours} h × ${lDet.hourlyRate} RSD`
               : `${lDet.kgPrice} RSD / kg`);
             pickersPayHtml += `<div style="background:#f5eef8; border:1px solid #8e44ad; border-radius:6px; padding:6px 10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px;">
-              <div><b>👥 ${targetGroup.name}</b> <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>${ownStats ? ` <span style="font-size:11px; color:#666;">(#${ownNum}, ${ownStats.crates}g, svoje: ${ownStats.kg.toFixed(3)} kg)</span>` : ''}</div>
+              <div>${ownNum ? zoneDot(zoneMap6[ownNum]) : ''}<b>👥 ${targetGroup.name}</b> <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>${ownStats ? ` <span style="font-size:11px; color:#666;">(#${ownNum}, ${ownStats.crates}g, svoje: ${ownStats.kg.toFixed(3)} kg)</span>` : ''}</div>
               <div style="text-align:right;">
                 <span style="font-size:11px; color:#7f8c8d;">${leaderCalcTxt}</span> |
                 <span style="color:#2980b9; font-weight:bold;">${leaderPayVal.toFixed(2)} RSD</span>
               </div>
             </div>`;
           }
-          let zoneMap6 = pickerKgZoneMap(dayMeasurements);
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { kg: 0, crates: 0 };
             let isLeaderNum = ownNum && String(p.pickerNum) === ownNum;
