@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.4)</h3>
+            <h3>Vaga i Kontrola (ver 6.5)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -387,11 +387,80 @@ function rawCall(payload, retry) {
   return retry ? once().catch(() => new Promise(r => setTimeout(r, 400)).then(once)) : once();
 }
 
+/* ===== indikator upisa u bazu: spinner + procenat (da se vidi da aplikacija nije blokirana) ===== */
+const LOADER_SKIP = new Set(["getNextCrateNumber", "saveHarvestFromCrateScan", "getGlobalStats", "login"]);
+const LOADER = { active: 0, running: false, start: 0, pct: 0, ticker: null, showTimer: null, finishTimer: null, shown: false };
+
+function loaderEnsureDom() {
+  if (document.getElementById('busyOverlay')) return;
+  const st = document.createElement('style');
+  st.textContent = '#busyOverlay{display:none;position:fixed;inset:0;background:rgba(20,30,40,.55);z-index:99999;align-items:center;justify-content:center;}' +
+    '#busyOverlay .busy-box{background:#fff;border-radius:14px;padding:22px 26px;min-width:240px;max-width:86vw;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.35);}' +
+    '#busyOverlay .busy-spin{width:42px;height:42px;margin:0 auto 12px auto;border:5px solid #dfe6e9;border-top-color:#2980b9;border-radius:50%;animation:busyspin .9s linear infinite;}' +
+    '#busyOverlay .busy-txt{font-size:15px;font-weight:bold;color:#2c3e50;margin-bottom:10px;}' +
+    '#busyOverlay .busy-bar{height:10px;background:#ecf0f1;border-radius:6px;overflow:hidden;}' +
+    '#busyOverlay .busy-fill{height:100%;width:0%;background:linear-gradient(90deg,#2980b9,#27ae60);transition:width .25s ease;}' +
+    '#busyOverlay .busy-pct{margin-top:8px;font-size:20px;font-weight:bold;color:#2980b9;}' +
+    '@keyframes busyspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(st);
+  const d = document.createElement('div');
+  d.id = 'busyOverlay';
+  d.innerHTML = '<div class="busy-box"><div class="busy-spin"></div><div class="busy-txt">Upisivanje u bazu...</div><div class="busy-bar"><div class="busy-fill" id="busyFill"></div></div><div class="busy-pct" id="busyPct">0%</div></div>';
+  document.body.appendChild(d);
+}
+function loaderPaint() {
+  const f = document.getElementById('busyFill'), p = document.getElementById('busyPct');
+  if (f) f.style.width = LOADER.pct + '%';
+  if (p) p.innerText = Math.round(LOADER.pct) + '%';
+}
+function loaderBegin() {
+  LOADER.active++;
+  clearTimeout(LOADER.finishTimer);
+  if (!LOADER.running) {
+    LOADER.running = true; LOADER.start = Date.now(); LOADER.pct = 0;
+    LOADER.ticker = setInterval(() => {
+      const t = (Date.now() - LOADER.start) / 1000;
+      LOADER.pct = Math.max(LOADER.pct, 95 * (1 - Math.exp(-t / 3)));
+      if (LOADER.shown) loaderPaint();
+    }, 120);
+  }
+  if (!LOADER.shown && !LOADER.showTimer) {
+    LOADER.showTimer = setTimeout(() => {
+      LOADER.showTimer = null;
+      if (LOADER.active <= 0 && !LOADER.running) return;
+      loaderEnsureDom();
+      document.getElementById('busyOverlay').style.display = 'flex';
+      LOADER.shown = true; loaderPaint();
+    }, 300);
+  }
+}
+function loaderEnd() {
+  LOADER.active = Math.max(0, LOADER.active - 1);
+  if (LOADER.active > 0) return;
+  clearTimeout(LOADER.finishTimer);
+  LOADER.finishTimer = setTimeout(() => {      // kratka pauza: ulančani upisi ostaju na istom indikatoru
+    if (LOADER.active > 0) return;
+    LOADER.pct = 100;
+    if (LOADER.shown) loaderPaint();
+    clearInterval(LOADER.ticker); LOADER.ticker = null;
+    clearTimeout(LOADER.showTimer); LOADER.showTimer = null;
+    setTimeout(() => {
+      if (LOADER.active > 0) return;
+      const o = document.getElementById('busyOverlay');
+      if (o) o.style.display = 'none';
+      LOADER.shown = false; LOADER.running = false; LOADER.pct = 0;
+    }, LOADER.shown ? 350 : 0);
+  }, 250);
+}
+
 function enqueuePostRequest(payload) {
   if (PARALLEL_READS.has(payload.action)) return rawCall(payload, true);   // čitanja idu paralelno
   if (!KEEP_BUNDLE.has(payload.action)) bundleCache = null;                // upis poništava keš
+  const track = !LOADER_SKIP.has(payload.action);
+  if (track) loaderBegin();
   const p = requestQueueChain.then(() => rawCall(payload, false));         // upisi idu redom
   requestQueueChain = p.catch(() => {});
+  if (track) p.then(loaderEnd, loaderEnd);
   return p;
 }
 
@@ -627,6 +696,31 @@ function loadGlobalStats() {
         return pn ? pn.has(String(m.pickerNum)) : false;
       });
     }
+
+    /* umanjenje se primenjuje na merenja u izveštajima/obračunu (moduli 3, 6, 8); merenje na vagi i u bazi ostaje stvarno */
+    function applyDeductionToMeasurements(meas) {
+      const factorByDay = {};
+      const defPrice = parseFloat(localStorage.getItem('savedPricePerKg')) || 120.0;
+      return (meas || []).map(m => {
+        const dk = m.normalizedDate || m.dateStr || '';
+        if (factorByDay[dk] === undefined) {
+          const c = getDayPayrollConfig(dk, defPrice);
+          const pct = c.pickersMode === 'kg' ? (parseFloat(c.pickersDeductionPct) || 0) : 0;
+          factorByDay[dk] = Math.max(0, 1 - pct / 100);
+        }
+        const f = factorByDay[dk];
+        if (f === 1) return m;
+        const real = parseFloat(m.weight) || 0, kalo = parseFloat(m.kalo) || 0;
+        const c2 = Object.assign({}, m);
+        c2.realWeight = real;
+        c2.weight = real * f;
+        c2.kalo = kalo * f;
+        c2.inputWeight = (parseFloat(m.inputWeight) || (real + kalo)) * f;
+        return c2;
+      });
+    }
+
+    function zoneDot(zone) { return zone === 'green' ? '🟩 ' : (zone === 'yellow' ? '🟨 ' : (zone === 'red' ? '🟥 ' : '')); }
 
     function leaderOwnNum(g) { return String((g && g.pickerNum) || '').trim(); }
 
@@ -1399,8 +1493,9 @@ function loadGlobalStats() {
         if (activeTab === 'vaga') {
           let checkboxesHtml = `<div class="checkbox-group">`;
           permOptions.forEach(p => {
-            let checked = (p.id === '1' || p.id === '3' || p.id === '4a' || p.id === '4b' || p.id === '5' || p.id === '6' || p.id === '7') ? 'checked' : '';
-            checkboxesHtml += `<label><input type="checkbox" class="worker-perm-chk" value="${p.id}" ${checked}> ${p.label}</label>`;
+            let rem = getRememberedPerms('vaga');
+            let checked = rem ? (rem.includes(p.id) ? 'checked' : '') : ((p.id === '1' || p.id === '3' || p.id === '4a' || p.id === '4b' || p.id === '5' || p.id === '6' || p.id === '7') ? 'checked' : '');
+            checkboxesHtml += `<label><input type="checkbox" class="worker-perm-chk" value="${p.id}" ${checked} onchange="rememberPerms('vaga')"> ${p.label}</label>`;
           });
           checkboxesHtml += `</div>`;
 
@@ -1429,8 +1524,9 @@ function loadGlobalStats() {
         } else {
           let checkboxesHtml = `<div class="checkbox-group">`;
           permOptions.forEach(p => {
-            let checked = (p.id === '4a' || p.id === '4b') ? 'checked' : '';
-            checkboxesHtml += `<label><input type="checkbox" class="leader-perm-chk" value="${p.id}" ${checked}> ${p.label}</label>`;
+            let rem = getRememberedPerms('leader');
+            let checked = rem ? (rem.includes(p.id) ? 'checked' : '') : ((p.id === '4a' || p.id === '4b') ? 'checked' : '');
+            checkboxesHtml += `<label><input type="checkbox" class="leader-perm-chk" value="${p.id}" ${checked} onchange="rememberPerms('leader')"> ${p.label}</label>`;
           });
           checkboxesHtml += `</div>`;
 
@@ -1521,6 +1617,16 @@ function loadGlobalStats() {
       });
     }
 
+    function getRememberedPerms(kind) {
+      try { const v = JSON.parse(localStorage.getItem('lastPerms_' + kind)); if (Array.isArray(v)) return v; } catch (e) {}
+      return null;
+    }
+    function rememberPerms(kind) {
+      const cls = kind === 'vaga' ? '.worker-perm-chk' : '.leader-perm-chk';
+      const sel = Array.from(document.querySelectorAll(cls + ':checked')).map(c => c.value);
+      try { localStorage.setItem('lastPerms_' + kind, JSON.stringify(sel)); } catch (e) {}
+    }
+
     function saveWorker(roleType) {
       let name, pin, extra, selectedPerms = [], leaderPickerNum;
       if (roleType === 'vaga') {
@@ -1536,6 +1642,7 @@ function loadGlobalStats() {
         document.querySelectorAll('.leader-perm-chk:checked').forEach(chk => selectedPerms.push(chk.value));
       }
       if (!name || !pin || !extra) { alert("Popunite sva polja!"); return; }
+      rememberPerms(roleType === 'vaga' ? 'vaga' : 'leader');
       if (roleType === 'grupovoda') {
         let clash = (window._lastLeaderGroups || []).find(g => String(g.extra) === String(extra) && String(g.pin) !== String(pin));
         let numClash = leaderPickerNum && (window._lastLeaderGroups || []).find(g => String(g.pickerNum) === String(leaderPickerNum) && String(g.pin) !== String(pin));
@@ -1583,6 +1690,7 @@ function loadGlobalStats() {
 
       loadBundle()
       .then(([resWorkers, resPickers, measurements]) => {
+        measurements = applyDeductionToMeasurements(measurements);
         let groups = resWorkers.success ? resWorkers.groups : [];
         let pickers = resPickers.success ? resPickers.pickers : [];
 
@@ -1695,7 +1803,7 @@ function loadGlobalStats() {
           groupPickers.forEach(p => {
             let stats = pickerStats[p.pickerNum] || { inputKg: 0, kg: 0, kalo: 0, crates: 0 };
             pickersHtml += `<div class="picker-detail-row" style="display:flex; justify-content:space-between; align-items:center; ${zoneRowStyle(zoneMap3[String(p.pickerNum)])}">
-              <div><b style="font-size:14px; color:#2c3e50;">#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span>${(targetGroup && leaderOwnNum(targetGroup) === String(p.pickerNum)) ? ' <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>' : ''}</div>
+              <div>${zoneDot(zoneMap3[String(p.pickerNum)])}<b style="font-size:14px; color:#2c3e50;">#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span>${(targetGroup && leaderOwnNum(targetGroup) === String(p.pickerNum)) ? ' <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>' : ''}</div>
               <div style="text-align:right; font-size:13px;">
                 <span>Ukupno: <b>${stats.inputKg.toFixed(3)} kg</b></span> | 
                 <span style="color:#27ae60; font-weight:bold;">Prebrano: ${stats.kg.toFixed(3)} kg</span> | 
@@ -1783,7 +1891,7 @@ function loadGlobalStats() {
       let cfg = getDayPayrollConfig(dateStr, defaultGlobalPrice);
       let pickerKgPrice = cfg.kgPrice;
       let deductionPct = parseFloat(cfg.pickersDeductionPct) || 0;
-      let deductionFactor = Math.max(0, 1 - (deductionPct / 100));
+      let deductionFactor = 1; // umanjenje je već primenjeno na merenja (applyDeductionToMeasurements)
 
       let dayGroups = withHistoricalGroups(groups, dayMeasurements);
       let leaderNumSet = new Set(dayGroups.map(leaderOwnNum).filter(Boolean));
@@ -1821,7 +1929,7 @@ function loadGlobalStats() {
           hourlyRate: 0
         };
         let gKg = groupMeasOf(g, pickers, dayMeasurements)
-          .reduce((sum, m) => sum + (parseFloat(m.weight) || 0), 0);
+          .reduce((sum, m) => sum + (m.realWeight !== undefined ? m.realWeight : (parseFloat(m.weight) || 0)), 0);
 
         let mode = lCfg.mode === 'hourly' ? 'hourly' : 'kg';
         let lKgPrice = (lCfg.kgPrice !== undefined && lCfg.kgPrice !== "") ? (parseFloat(lCfg.kgPrice) || 0) : pickerKgPrice;
@@ -1916,7 +2024,7 @@ function loadGlobalStats() {
         hrCol.style.display = 'flex';
       } else {
         kgCol.style.display = 'flex';
-        if (dedCol) dedCol.style.display = 'flex';
+        if (dedCol) dedCol.style.display = isAdminUser() ? 'flex' : 'none';
         hrCol.style.display = 'none';
       }
     }
@@ -2035,6 +2143,11 @@ function loadGlobalStats() {
       defs.push({ from: iso, cfg: cfg });
       defs.sort((x, y) => x.from < y.from ? -1 : 1);
       financialCloudState.payrollDefaults = defs;
+      const chk = getDayPayrollConfig(dateStr, 0);
+      if (chk.source !== 'default' || chk.sourceFrom !== iso) {
+        financialCloudState.dayPayrollConfigs[dateStr] = cfg;
+        financialCloudState.dayPrices[dateStr] = cfg.kgPrice;
+      }
       return true;
     }
 
@@ -2093,6 +2206,7 @@ function loadGlobalStats() {
 
       loadBundle()
       .then(([resGroups, resPickers, measurements, finCloud]) => {
+        measurements = applyDeductionToMeasurements(measurements);
         let groups = resGroups.success ? resGroups.groups : [];
         let workers = resGroups.success ? resGroups.workers : [];
         window._cachedGroupsForPayroll = groups;
@@ -2189,7 +2303,7 @@ function loadGlobalStats() {
           let payMasterOpen = payUnset || keepHere;
           let paySubOpen = id => payUnset || (keepHere && keep.sub === id);
           let paySummaryTxt = [
-            isPickersHourly ? `berači ${cfg.pickersHours}h × ${cfg.pickersHourlyRate} RSD` : `berači ${calc.kgPrice} RSD/kg${calc.deductionPct ? ' (−' + calc.deductionPct + '%)' : ''}`,
+            isPickersHourly ? `berači ${cfg.pickersHours}h × ${cfg.pickersHourlyRate} RSD` : `berači ${calc.kgPrice} RSD/kg`,
             `grupovođe: ${calc.leadersDetails.length}`,
             `vaga: ${calc.scaleWorkersDetails.length}`,
             `nosači: ${calc.carriersDetails.length}`
@@ -2251,13 +2365,13 @@ function loadGlobalStats() {
                 <label>Cena branja berača (RSD / kg)</label>
                 <input type="number" id="dayPricePerKgInput_${selectedDate}" step="0.5" value="${calc.kgPrice}" style="padding:9px; font-size:15px;">
               </div>
-              <div class="form-group-col" id="pickerDeductionCol_${selectedDate}" style="display:${!isPickersHourly ? 'flex' : 'none'};">
-                <label>Umanjenje kg za obračun berača</label>
+              <div class="form-group-col" id="pickerDeductionCol_${selectedDate}" style="display:${isAdminUser() && !isPickersHourly ? 'flex' : 'none'};">
+                <label>Korekcija količine (administrator)</label>
                 <select id="pickersDeductionSelect_${selectedDate}" style="padding:9px; font-size:15px;">
-                  <option value="0" ${calc.deductionPct === 0 ? 'selected' : ''}>Bez umanjenja (0%)</option>
-                  <option value="3" ${calc.deductionPct === 3 ? 'selected' : ''}>Umanjenje 3%</option>
-                  <option value="5" ${calc.deductionPct === 5 ? 'selected' : ''}>Umanjenje 5%</option>
-                  <option value="10" ${calc.deductionPct === 10 ? 'selected' : ''}>Umanjenje 10%</option>
+                  <option value="0" ${calc.deductionPct === 0 ? 'selected' : ''}>Bez korekcije</option>
+                  <option value="3" ${calc.deductionPct === 3 ? 'selected' : ''}>3%</option>
+                  <option value="5" ${calc.deductionPct === 5 ? 'selected' : ''}>5%</option>
+                  <option value="10" ${calc.deductionPct === 10 ? 'selected' : ''}>10%</option>
                 </select>
               </div>
             </div>
@@ -2273,7 +2387,6 @@ function loadGlobalStats() {
             </div>
             <div style="font-size:13px; color:#555; margin-top:8px; line-height:1.5;">
               Berača: <b>${calc.pickersCount}</b> | Prebrano ukupno: <b>${calc.totalPickersKg.toFixed(3)} kg</b>
-              ${!isPickersHourly ? ` | Obračunski kg (${calc.deductionPct}% umanjenje): <b>${calc.totalPickersBillableKg.toFixed(3)} kg</b>` : ''}
               | Iznos berača: <b style="color:#27ae60;">${calc.pickersPay.toFixed(2)} RSD</b>
             </div>
                   <h4 style="margin:12px 0 4px 0; font-size:14px;">Grupovođe (iz Modula 2 — ulaze u obračun svoje grupe)</h4>
@@ -2388,11 +2501,33 @@ function loadGlobalStats() {
             }
           });
 
-          let viberText = `*Obračun berbe — ${selectedDate} - Grupa ${targetGroup ? targetGroup.extra : selectedGroupNum} (${targetGroup ? targetGroup.name : ''})*%0A` +
-                          `Ukupno prebrano: ${totalGroupKg.toFixed(3)} kg%0A` +
-                          `Berači (${cfg.pickersMode === 'hourly' ? 'satnica' : `po kg, -${calc.deductionPct}%`}): ${groupPickersPay.toFixed(2)} RSD%0A` +
-                          `Grupovođa (${lDet && lDet.mode === 'hourly' ? 'satnica' : 'po kg'}): ${leaderPayVal.toFixed(2)} RSD%0A` +
-                          `Ukupno grupa: ${totalGroupPay.toFixed(2)} RSD`;
+          const nf = (n, d) => (parseFloat(n) || 0).toLocaleString('sr-RS', { minimumFractionDigits: d, maximumFractionDigits: d });
+          let vRows = groupPickers
+            .filter(p => String(p.pickerNum) !== ownNum)
+            .slice().sort((x, y) => parseInt(x.pickerNum) - parseInt(y.pickerNum))
+            .map(p => {
+              let st = pickerStats[p.pickerNum] || { kg: 0, crates: 0 };
+              let pay = cfg.pickersMode === 'hourly'
+                ? (parseFloat(cfg.pickersHours) || 0) * (parseFloat(cfg.pickersHourlyRate) || 0)
+                : st.kg * calc.kgPrice;
+              return { num: p.pickerNum, kg: st.kg, crates: st.crates, pay: pay };
+            })
+            .filter(r => cfg.pickersMode === 'hourly' || r.crates > 0);
+          let vLines = [
+            '*OBRAČUN BERBE*',
+            '📅 ' + selectedDate,
+            '👥 Grupa ' + (targetGroup ? targetGroup.extra : selectedGroupNum) + (targetGroup ? ' — ' + targetGroup.name : ''),
+            '',
+            '*Berači*'
+          ];
+          vRows.forEach(r => vLines.push('#' + r.num + '  —  ' + nf(r.kg, 3) + ' kg  —  ' + nf(r.pay, 2) + ' RSD'));
+          vLines.push('');
+          vLines.push('*Zbir*');
+          vLines.push('Prebrano: ' + nf(totalGroupKg, 3) + ' kg');
+          vLines.push('Berači: ' + nf(groupPickersPay, 2) + ' RSD');
+          vLines.push('Grupovođa' + (targetGroup ? ' (' + targetGroup.name + ')' : '') + ': ' + nf(leaderPayVal, 2) + ' RSD');
+          vLines.push('*UKUPNO ZA ISPLATU: ' + nf(totalGroupPay, 2) + ' RSD*');
+          let viberText = vLines.join('\n');
           let viberUrl = `viber://forward?text=` + encodeURIComponent(viberText);
 
           let html = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -2412,7 +2547,7 @@ function loadGlobalStats() {
             </div>
           </div>
           <div class="section-card" style="padding:10px;">
-            <h4 style="margin:0 0 6px 0; font-size:14px;">Berači u grupi (${cfg.pickersMode === 'hourly' ? 'Na satnicu' : `Po kg, umanjenje ${calc.deductionPct}%`})</h4>${RANK_LEGEND}`;
+            <h4 style="margin:0 0 6px 0; font-size:14px;">Berači u grupi (${cfg.pickersMode === 'hourly' ? 'Na satnicu' : 'Po kg'})</h4>${RANK_LEGEND}`;
 
           groupPickers.sort((a, b) => parseInt(a.pickerNum) - parseInt(b.pickerNum));
           let pickersPayHtml = "";
@@ -2420,7 +2555,7 @@ function loadGlobalStats() {
             let ownStats = ownNum ? (pickerStats[ownNum] || { kg: 0, crates: 0 }) : null;
             let leaderCalcTxt = !lDet ? '' : (lDet.mode === 'hourly'
               ? `${lDet.hours} h × ${lDet.hourlyRate} RSD`
-              : `${totalGroupKg.toFixed(3)} kg × ${lDet.kgPrice} RSD`);
+              : `${lDet.kgPrice} RSD / kg`);
             pickersPayHtml += `<div style="background:#f5eef8; border:1px solid #8e44ad; border-radius:6px; padding:6px 10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px;">
               <div><b>👥 ${targetGroup.name}</b> <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>${ownStats ? ` <span style="font-size:11px; color:#666;">(#${ownNum}, ${ownStats.crates}g, svoje: ${ownStats.kg.toFixed(3)} kg)</span>` : ''}</div>
               <div style="text-align:right;">
@@ -2440,10 +2575,10 @@ function loadGlobalStats() {
               : (billableKg * calc.kgPrice));
             
             pickersPayHtml += `<div style="background:white; border:1px solid #dcdde1; border-radius:6px; padding:6px 10px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; font-size:13px; ${zoneRowStyle(zoneMap6[String(p.pickerNum)])}">
-              <div><b>#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span>${isLeaderNum ? ' <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa (plaća se posebno)</span>' : ''}</div>
+              <div>${zoneDot(zoneMap6[String(p.pickerNum)])}<b>#${p.pickerNum}</b> <span style="font-size:11px; color:#666;">(${stats.crates}g)</span>${isLeaderNum ? ' <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa (plaća se posebno)</span>' : ''}</div>
               <div style="text-align:right;">
                 <span style="color:#27ae60; font-weight:bold;">${stats.kg.toFixed(3)} kg</span>
-                ${!isLeaderNum && cfg.pickersMode !== 'hourly' && calc.deductionPct > 0 ? `<span style="font-size:11px; color:#7f8c8d;"> (obr. ${billableKg.toFixed(3)} kg)</span>` : ''} | 
+                | 
                 <span style="color:#2980b9; font-weight:bold;">${pay.toFixed(2)} RSD</span>
               </div>
             </div>`;
@@ -2530,8 +2665,7 @@ function loadGlobalStats() {
           sortedDays.forEach(d => {
             let info = daysMap[d] || { count: 0, kg: 0, dayMeas: [] };
             let calc = computeDayPayrollBreakdown(d, groups, pickers, info.dayMeas, defaultGlobalPrice);
-            let dedTag = (calc.cfg.pickersMode !== 'hourly' && calc.deductionPct > 0) ? `, -${calc.deductionPct}%` : '';
-            let modeBadge = calc.cfg.pickersMode === 'hourly' ? 'satnica berača' : `${calc.kgPrice} din/kg${dedTag}`;
+            let modeBadge = calc.cfg.pickersMode === 'hourly' ? 'satnica berača' : `${calc.kgPrice} din/kg`;
             listHtml += `<div class="date-compact-row">
               <div onclick="loadWindow6('${d}', null)" style="flex:1; min-width:160px;">
                 <div style="font-weight:bold; color:#2c3e50; font-size:14px;">📅 ${d} <span style="font-weight:normal; font-size:12px; color:#7f8c8d;">(${modeBadge})</span></div>
@@ -2951,7 +3085,7 @@ function loadGlobalStats() {
 
         Object.keys(daysMap).forEach(key => {
           let meas = daysMap[key].meas;
-          let calc = computeDayPayrollBreakdown(key, groups, pickers, meas, defaultGlobalPrice);
+          let calc = computeDayPayrollBreakdown(key, groups, pickers, applyDeductionToMeasurements(meas), defaultGlobalPrice);
           let r = getRow(canon(key));
           meas.forEach(m => {
             let w = parseFloat(m.weight) || 0;
