@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.5)</h3>
+            <h3>Vaga i Kontrola (ver 6.6)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -718,6 +718,11 @@ function loadGlobalStats() {
         c2.inputWeight = (parseFloat(m.inputWeight) || (real + kalo)) * f;
         return c2;
       });
+    }
+
+    function measOnDay(m, sel) {
+      const s = String(sel || '').replace(/\.$/, '');
+      return String(m.normalizedDate || '').replace(/\.$/, '') === s || String(m.dateStr || '').replace(/\.$/, '') === s;
     }
 
     function zoneDot(zone) { return zone === 'green' ? '🟩 ' : (zone === 'yellow' ? '🟨 ' : (zone === 'red' ? '🟥 ' : '')); }
@@ -1695,7 +1700,7 @@ function loadGlobalStats() {
         let pickers = resPickers.success ? resPickers.pickers : [];
 
         if (selectedDate !== null && selectedGroupNum === null) {
-          let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
+          let dayMeasurements = measurements.filter(m => measOnDay(m, selectedDate));
           
           let totalDayInputKg = 0;
           let totalDayKg = 0;
@@ -1760,7 +1765,7 @@ function loadGlobalStats() {
         }
 
         if (selectedDate !== null && selectedGroupNum !== null) {
-          let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
+          let dayMeasurements = measurements.filter(m => measOnDay(m, selectedDate));
           let targetGroup = withHistoricalGroups(groups, dayMeasurements).find((g, gi) => groupKeyOf(g, gi) === String(selectedGroupNum));
           let groupMeasurements = targetGroup ? groupMeasOf(targetGroup, pickers, dayMeasurements) : [];
           let groupPickers = targetGroup ? groupPickerNumsOf(targetGroup, pickers, groupMeasurements).map(n => ({ pickerNum: n })) : [];
@@ -2215,7 +2220,7 @@ function loadGlobalStats() {
         let defaultGlobalPrice = parseFloat(localStorage.getItem('savedPricePerKg')) || 120.0;
 
         if (selectedDate !== null && selectedGroupNum === null) {
-          let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
+          let dayMeasurements = measurements.filter(m => measOnDay(m, selectedDate));
           let calc = computeDayPayrollBreakdown(selectedDate, groups, pickers, dayMeasurements, defaultGlobalPrice);
           let cfg = calc.cfg;
           window._cachedGroupsForPayroll = withHistoricalGroups(groups, dayMeasurements);
@@ -2469,7 +2474,7 @@ function loadGlobalStats() {
         }
 
         if (selectedDate !== null && selectedGroupNum !== null) {
-          let dayMeasurements = measurements.filter(m => m.normalizedDate === selectedDate || m.dateStr === selectedDate);
+          let dayMeasurements = measurements.filter(m => measOnDay(m, selectedDate));
           let targetGroup = withHistoricalGroups(groups, dayMeasurements).find((g, gi) => groupKeyOf(g, gi) === String(selectedGroupNum));
           let groupMeasurements = targetGroup ? groupMeasOf(targetGroup, pickers, dayMeasurements) : [];
           let groupPickers = targetGroup ? groupPickerNumsOf(targetGroup, pickers, groupMeasurements).map(n => ({ pickerNum: n })) : [];
@@ -2604,8 +2609,9 @@ function loadGlobalStats() {
         let manualDays = Array.isArray(finCloud.manualWorkDays) ? finCloud.manualWorkDays : [];
         manualDays.forEach(md => {
           let norm = normalizeDateTag(md);
-          if (norm && !deletedSet.has(norm) && !daysMap[norm]) {
-            daysMap[norm] = { count: 0, kg: 0, dayMeas: [] };
+          let ck = String(norm || '').replace(/\.$/, '');
+          if (norm && !deletedSet.has(norm) && !daysMap[norm] && !daysMap[ck]) {
+            daysMap[ck] = { count: 0, kg: 0, dayMeas: [] };
           }
         });
 
@@ -3075,7 +3081,8 @@ function loadGlobalStats() {
         let deletedSet = new Set((finCloud.deletedWorkDays || []).map(d => normalizeDateTag(d)));
         (Array.isArray(finCloud.manualWorkDays) ? finCloud.manualWorkDays : []).forEach(md => {
           let norm = normalizeDateTag(md);
-          if (norm && !deletedSet.has(norm) && !daysMap[norm]) daysMap[norm] = { meas: [] };
+          let ck = String(norm || '').replace(/\.$/, '');
+          if (norm && !deletedSet.has(norm) && !daysMap[norm] && !daysMap[ck]) daysMap[ck] = { meas: [] };
         });
 
         let rows = {};
