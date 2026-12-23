@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.7)</h3>
+            <h3>Vaga i Kontrola (ver 6.8)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -385,6 +385,38 @@ function rawCall(payload, retry) {
   });
   // ponovni pokušaj samo za čitanja; upis se ne ponavlja (da se ne dupliraju gajbice)
   return retry ? once().catch(() => new Promise(r => setTimeout(r, 400)).then(once)) : once();
+}
+
+/* ===== animacija učitavanja pri otvaranju modula (uvek vidljiva, odmah, bez obzira na dužinu čekanja) ===== */
+let modLoadTimer = null;
+function showModuleLoading(label) {
+  const body = document.getElementById('modalBodyContent');
+  if (!body) return;
+  if (!document.getElementById('modLoadStyle')) {
+    const st = document.createElement('style');
+    st.id = 'modLoadStyle';
+    st.textContent = '.mod-load{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:46px 18px;text-align:center;}' +
+      '.mod-load .ml-spin{width:54px;height:54px;border:6px solid #dfe6e9;border-top-color:#2980b9;border-right-color:#27ae60;border-radius:50%;animation:busyspin .9s linear infinite;margin-bottom:16px;}' +
+      '.mod-load .ml-txt{font-size:16px;font-weight:bold;color:#2c3e50;margin-bottom:6px;}' +
+      '.mod-load .ml-sub{font-size:12px;color:#7f8c8d;margin-bottom:14px;}' +
+      '.mod-load .ml-bar{width:min(320px,80%);height:12px;background:#ecf0f1;border-radius:7px;overflow:hidden;}' +
+      '.mod-load .ml-fill{height:100%;width:0%;background:linear-gradient(90deg,#2980b9,#27ae60);transition:width .25s ease;}' +
+      '.mod-load .ml-pct{margin-top:10px;font-size:22px;font-weight:bold;color:#2980b9;}' +
+      '@keyframes busyspin{to{transform:rotate(360deg)}}';
+    document.head.appendChild(st);
+  }
+  body.innerHTML = '<div class="mod-load"><div class="ml-spin"></div><div class="ml-txt">' + label + '</div>' +
+    '<div class="ml-sub">Sačekajte, podaci se učitavaju — nije potrebno ponovo kliktati.</div>' +
+    '<div class="ml-bar"><div class="ml-fill" id="modLoadFill"></div></div><div class="ml-pct" id="modLoadPct">0%</div></div>';
+  clearInterval(modLoadTimer);
+  const start = Date.now();
+  modLoadTimer = setInterval(() => {
+    const f = document.getElementById('modLoadFill'), p = document.getElementById('modLoadPct');
+    if (!f || !p) { clearInterval(modLoadTimer); modLoadTimer = null; return; }   // sadržaj modula je stigao
+    const pct = 95 * (1 - Math.exp(-(Date.now() - start) / 2500));
+    f.style.width = pct + '%';
+    p.innerText = Math.round(pct) + '%';
+  }, 120);
 }
 
 /* ===== indikator upisa u bazu: spinner + procenat (da se vidi da aplikacija nije blokirana) ===== */
@@ -1196,7 +1228,7 @@ function loadGlobalStats() {
 
     function loadWindow1() {
       selectedPickersCache.clear();
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje berača...</p>`;
+      showModuleLoading('Učitavanje berača...');
       document.getElementById('menuModal').style.display = 'flex';
 
       loadBundle(["wg","pk"])
@@ -1464,7 +1496,7 @@ function loadGlobalStats() {
 
     function loadWindow2(activeTab = 'vaga') {
       currentAdminTab = activeTab;
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje osoblja...</p>`;
+      showModuleLoading('Učitavanje osoblja...');
       document.getElementById('menuModal').style.display = 'flex';
       
       enqueuePostRequest({ action: "getWorkersAndGroups" })
@@ -1690,7 +1722,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow3(selectedDate = null, selectedGroupNum = null) {
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje izveštaja...</p>`;
+      showModuleLoading('Učitavanje izveštaja...');
       document.getElementById('menuModal').style.display = 'flex';
 
       loadBundle()
@@ -2206,7 +2238,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow6(selectedDate = null, selectedGroupNum = null) {
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje obračuna (Cloud sinhronizacija)...</p>`;
+      showModuleLoading('Učitavanje obračuna (Cloud sinhronizacija)...');
       document.getElementById('menuModal').style.display = 'flex';
 
       loadBundle()
@@ -2944,7 +2976,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow5() {
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje merenja...</p>`;
+      showModuleLoading('Učitavanje merenja...');
       document.getElementById('menuModal').style.display = 'flex';
 
       Promise.all([
@@ -3056,7 +3088,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow8() {
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje ukupnog rezultata berbe...</p>`;
+      showModuleLoading('Učitavanje ukupnih rezultata berbe...');
       document.getElementById('menuModal').style.display = 'flex';
 
       loadBundle()
@@ -3210,7 +3242,7 @@ function loadGlobalStats() {
 
     function loadWindow7(subTab = 'dani') {
       currentFarmsTab = subTab;
-      document.getElementById('modalBodyContent').innerHTML = `<p>Učitavanje podataka za hladnjaču (Cloud sinhronizacija)...</p>`;
+      showModuleLoading('Učitavanje podataka za hladnjaču (Cloud sinhronizacija)...');
       document.getElementById('menuModal').style.display = 'flex';
 
       let todayStr = new Date().toISOString().split('T')[0];
