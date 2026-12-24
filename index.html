@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.8)</h3>
+            <h3>Vaga i Kontrola (ver 6.9)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -386,6 +386,44 @@ function rawCall(payload, retry) {
   // ponovni pokušaj samo za čitanja; upis se ne ponavlja (da se ne dupliraju gajbice)
   return retry ? once().catch(() => new Promise(r => setTimeout(r, 400)).then(once)) : once();
 }
+
+/* ===== navigacija: pokret/dugme „nazad" na telefonu vraća jedan prozor unazad umesto da izađe iz aplikacije ===== */
+const NAV = { hist: 0, ignore: 0, want: 0, backFn: null, retry: null };
+function navTo(depth, backFn) { NAV.backFn = backFn || null; navSync(depth); }
+function navSync(target) {
+  NAV.want = target;
+  if (NAV.ignore > 0) {                       // sačekaj da se završi prethodno vraćanje istorije
+    clearTimeout(NAV.retry);
+    NAV.retry = setTimeout(() => navSync(NAV.want), 80);
+    return;
+  }
+  if (target === NAV.hist) return;
+  if (target > NAV.hist) {
+    while (NAV.hist < target) { NAV.hist++; history.pushState({ nav: NAV.hist }, ''); }
+  } else {
+    const n = NAV.hist - target;
+    NAV.hist = target;
+    NAV.ignore++;
+    history.go(-n);
+    setTimeout(() => { NAV.ignore = 0; }, 1500);
+  }
+}
+window.addEventListener('popstate', () => {
+  if (NAV.ignore > 0) { NAV.ignore--; return; }
+  if (NAV.hist <= 0) return;
+  NAV.hist--;
+  try {
+    if (typeof NAV.backFn === 'function') NAV.backFn(); else closeModal();
+  } catch (e) { closeModal(); }
+});
+window.addEventListener('load', () => {
+  const m = document.getElementById('menuModal');
+  if (!m || !window.MutationObserver) return;
+  new MutationObserver(() => {
+    if (m.style.display !== 'flex') navSync(0);
+    else if (NAV.hist === 0) navTo(1, closeModal);
+  }).observe(m, { attributes: true, attributeFilter: ['style'] });
+});
 
 /* ===== animacija učitavanja pri otvaranju modula (uvek vidljiva, odmah, bez obzira na dužinu čekanja) ===== */
 let modLoadTimer = null;
@@ -542,7 +580,8 @@ function loadGlobalStats() {
       hladnjacaDays: JSON.parse(localStorage.getItem('hladnjacaDaysData')) || [],
       farmsPayments: JSON.parse(localStorage.getItem('savedFarmsPayments')) || [],
       formerLeaders: JSON.parse(localStorage.getItem('savedFormerLeaders')) || [],
-      payrollDefaults: JSON.parse(localStorage.getItem('savedPayrollDefaults')) || []
+      payrollDefaults: JSON.parse(localStorage.getItem('savedPayrollDefaults')) || [],
+      dayDeductions: JSON.parse(localStorage.getItem('savedDayDeductions')) || {}
     };
 
 
@@ -806,7 +845,8 @@ function loadGlobalStats() {
         : (parseFloat(existing.kgPrice) || defaultKgPrice);
 
       let allowedDeductions = [0, 3, 5, 10];
-      let deductionPct = parseFloat(existing.pickersDeductionPct);
+      const dd = (financialCloudState.dayDeductions || {})[String(dateStr).replace(/\.$/, '')];
+      let deductionPct = dd !== undefined ? parseFloat(dd) : (src.kind === 'own' ? parseFloat(existing.pickersDeductionPct) : 0);
       if (!allowedDeductions.includes(deductionPct)) {
         deductionPct = 0;
       }
@@ -843,6 +883,7 @@ function loadGlobalStats() {
       localStorage.setItem('savedFarmsPayments', JSON.stringify(financialCloudState.farmsPayments));
       localStorage.setItem('savedFormerLeaders', JSON.stringify(financialCloudState.formerLeaders || []));
       localStorage.setItem('savedPayrollDefaults', JSON.stringify(financialCloudState.payrollDefaults || []));
+      localStorage.setItem('savedDayDeductions', JSON.stringify(financialCloudState.dayDeductions || {}));
     }
 
     function fetchFinancialCloudData() {
@@ -858,6 +899,7 @@ function loadGlobalStats() {
           financialCloudState.farmsPayments = res.data.farmsPayments || financialCloudState.farmsPayments;
           financialCloudState.formerLeaders = res.data.formerLeaders || financialCloudState.formerLeaders || [];
           financialCloudState.payrollDefaults = res.data.payrollDefaults || financialCloudState.payrollDefaults || [];
+          financialCloudState.dayDeductions = res.data.dayDeductions || financialCloudState.dayDeductions || {};
           persistLocalFinancialState();
         }
         return financialCloudState;
@@ -1165,6 +1207,7 @@ function loadGlobalStats() {
 
 
     function openMenuModal() {
+      navTo(1, closeModal);
       document.getElementById('modalTitle').innerText = "Administracija";
       let html = `<h3 style="margin-bottom:14px; font-size:18px;">Izaberite opciju administracije:</h3>
         <div style="display: flex; flex-direction: column; gap: 10px;">`;
@@ -1228,6 +1271,7 @@ function loadGlobalStats() {
 
     function loadWindow1() {
       selectedPickersCache.clear();
+      navTo(2, openMenuModal);
       showModuleLoading('Učitavanje berača...');
       document.getElementById('menuModal').style.display = 'flex';
 
@@ -1496,6 +1540,7 @@ function loadGlobalStats() {
 
     function loadWindow2(activeTab = 'vaga') {
       currentAdminTab = activeTab;
+      navTo(2, openMenuModal);
       showModuleLoading('Učitavanje osoblja...');
       document.getElementById('menuModal').style.display = 'flex';
       
@@ -1722,6 +1767,8 @@ function loadGlobalStats() {
     }
 
     function loadWindow3(selectedDate = null, selectedGroupNum = null) {
+      navTo(selectedGroupNum !== null ? 4 : (selectedDate !== null ? 3 : 2),
+        selectedGroupNum !== null ? () => loadWindow3(selectedDate, null) : (selectedDate !== null ? () => loadWindow3(null, null) : openMenuModal));
       showModuleLoading('Učitavanje izveštaja...');
       document.getElementById('menuModal').style.display = 'flex';
 
@@ -2162,6 +2209,13 @@ function loadGlobalStats() {
     /* izmene važe od ovog dana nadalje i ostaju do sledeće izmene */
     function commitPayrollFromDate(dateStr, cfg) {
       delete cfg.source; delete cfg.sourceFrom;
+      /* umanjenje važi samo za dan koji se menja i ne prenosi se na sledeće dane */
+      const dedEl = document.getElementById('pickersDeductionSelect_' + dateStr);
+      if (dedEl) {
+        if (!financialCloudState.dayDeductions) financialCloudState.dayDeductions = {};
+        financialCloudState.dayDeductions[String(dateStr).replace(/\.$/, '')] = parseFloat(dedEl.value) || 0;
+      }
+      delete cfg.pickersDeductionPct;
       const iso = dateKeyToIso(dateStr);
       if (!iso) {
         financialCloudState.dayPayrollConfigs[dateStr] = cfg;
@@ -2238,6 +2292,8 @@ function loadGlobalStats() {
     }
 
     function loadWindow6(selectedDate = null, selectedGroupNum = null) {
+      navTo(selectedGroupNum !== null ? 4 : (selectedDate !== null ? 3 : 2),
+        selectedGroupNum !== null ? () => loadWindow6(selectedDate, null) : (selectedDate !== null ? () => loadWindow6(null, null) : openMenuModal));
       showModuleLoading('Učitavanje obračuna (Cloud sinhronizacija)...');
       document.getElementById('menuModal').style.display = 'flex';
 
@@ -2722,6 +2778,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow4SubMenu() {
+      navTo(2, openMenuModal);
       let perms = loggedUser.permissions || [];
       let isAdmin = (loggedUser.role === 'admin');
       let canView = isAdmin || perms.includes('4a') || perms.includes('4b') || perms.includes('4c') || perms.includes('4');
@@ -2771,6 +2828,7 @@ function loadGlobalStats() {
     }
 
     function loadHarvestMap(mode) {
+      navTo(3, loadWindow4SubMenu);
       let isAdminMode = (mode === 'admin');
       let titleText = isAdminMode ? "Predefinisanje mape zasada" : "Pregled i vođenje berbe";
 
@@ -2976,6 +3034,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow5() {
+      navTo(2, openMenuModal);
       showModuleLoading('Učitavanje merenja...');
       document.getElementById('menuModal').style.display = 'flex';
 
@@ -3088,6 +3147,7 @@ function loadGlobalStats() {
     }
 
     function loadWindow8() {
+      navTo(2, openMenuModal);
       showModuleLoading('Učitavanje ukupnih rezultata berbe...');
       document.getElementById('menuModal').style.display = 'flex';
 
@@ -3242,6 +3302,7 @@ function loadGlobalStats() {
 
     function loadWindow7(subTab = 'dani') {
       currentFarmsTab = subTab;
+      navTo(2, openMenuModal);
       showModuleLoading('Učitavanje podataka za hladnjaču (Cloud sinhronizacija)...');
       document.getElementById('menuModal').style.display = 'flex';
 
