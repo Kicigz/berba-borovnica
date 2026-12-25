@@ -1217,7 +1217,7 @@ function loadGlobalStats() {
     function openMenuModal() {
       navTo(1, closeModal);
       document.getElementById('modalTitle').innerText = "Administracija";
-      let html = `<h3 style="margin-bottom:14px; font-size:20px;">Izaberite opciju administracije:</h3>
+      let html = `<h3 style="margin-bottom:14px; font-size:18px;">Izaberite opciju administracije:</h3>
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px;">`;
 
       const menuItems = [
@@ -1235,7 +1235,7 @@ function loadGlobalStats() {
         let hasAccess = checkUserAccess(item.id);
         let bgStyle = hasAccess ? "#2980b9" : "#bdc3c7";
         let clickAction = hasAccess ? `openWindow('${item.id}')` : `alert('Nemate dozvolu!')`;
-        html += `<button class="btn" style="background:${bgStyle}; width:100%; min-height:96px; padding:12px 14px; text-align:left; font-size:17px; line-height:1.3; white-space:normal; display:flex; align-items:center; border-radius:12px;" onclick="${clickAction}">${item.label}</button>`;
+        html += `<button class="btn" style="background:${bgStyle}; width:100%; min-height:96px; padding:12px 14px; text-align:left; font-size:20px; line-height:1.3; white-space:normal; display:flex; align-items:center; border-radius:12px;" onclick="${clickAction}">${item.label}</button>`;
       });
 
       html += `</div>`;
