@@ -3299,7 +3299,7 @@ function loadGlobalStats() {
             let pts = r.date.split('.');
             let shortDate = pts.length >= 2 ? pts[0] + '.' + pts[1] + '.' : r.date;
             html += `<div class="m8-day" style="border-left-color:${col(p)};" title="${r.date}">
-              <div class="d"><span>${shortDate}</span><span style="font-weight:normal; color:#999; font-size:12px;">${pts[2] || ''}</span></div>
+              <div class="d"><span>${shortDate}</span><span style="font-weight:normal; color:#999; font-size:16px;">${pts[2] || ''}</span></div>
               <div class="p" style="color:${col(p)};">${r0(p)}</div>
               ${row('kg', kg1(r.kg))}${row('trošak', r0(r.cost))}${row('prihod', r0(r.revenue))}
             </div>`;
