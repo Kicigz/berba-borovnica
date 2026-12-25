@@ -263,7 +263,7 @@
       <div class="panel">
         <div>
           <div class="panel-header">
-            <h3>Vaga i Kontrola (ver 6.9)</h3>
+            <h3>Vaga i Kontrola (ver 7.0)</h3>
             <button class="btn btn-tare" onclick="tareScale()">⚖️ Tariraj (Nula)</button>
           </div>
           <div class="weight-box">
@@ -769,10 +769,18 @@ function loadGlobalStats() {
     }
 
     /* umanjenje se primenjuje na merenja u izveštajima/obračunu (moduli 3, 6, 8); merenje na vagi i u bazi ostaje stvarno */
-    function applyDeductionToMeasurements(meas) {
+    function leaderNumSetFrom(groups) {
+      const s = new Set((groups || []).map(g => String((g && g.pickerNum) || '').trim()).filter(Boolean));
+      (financialCloudState.formerLeaders || []).forEach(f => { if (f && f.pickerNum) s.add(String(f.pickerNum).trim()); });
+      return s;
+    }
+
+    function applyDeductionToMeasurements(meas, groups) {
+      const leaderNums = leaderNumSetFrom(groups);
       const factorByDay = {};
       const defPrice = parseFloat(localStorage.getItem('savedPricePerKg')) || 120.0;
       return (meas || []).map(m => {
+        if (leaderNums.has(String(m.pickerNum))) return m;   // grupovođa nema umanjenje
         const dk = m.normalizedDate || m.dateStr || '';
         if (factorByDay[dk] === undefined) {
           const c = getDayPayrollConfig(dk, defPrice);
@@ -1210,7 +1218,7 @@ function loadGlobalStats() {
       navTo(1, closeModal);
       document.getElementById('modalTitle').innerText = "Administracija";
       let html = `<h3 style="margin-bottom:14px; font-size:18px;">Izaberite opciju administracije:</h3>
-        <div style="display: flex; flex-direction: column; gap: 10px;">`;
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px;">`;
 
       const menuItems = [
         { id: "1", label: "1. Dodaj berača u grupu" },
@@ -1227,7 +1235,7 @@ function loadGlobalStats() {
         let hasAccess = checkUserAccess(item.id);
         let bgStyle = hasAccess ? "#2980b9" : "#bdc3c7";
         let clickAction = hasAccess ? `openWindow('${item.id}')` : `alert('Nemate dozvolu!')`;
-        html += `<button class="btn" style="background:${bgStyle}; padding: 14px; text-align:left; font-size:16px;" onclick="${clickAction}">${item.label}</button>`;
+        html += `<button class="btn" style="background:${bgStyle}; width:100%; min-height:96px; padding:12px 14px; text-align:left; font-size:17px; line-height:1.3; white-space:normal; display:flex; align-items:center; border-radius:12px;" onclick="${clickAction}">${item.label}</button>`;
       });
 
       html += `</div>`;
@@ -1774,7 +1782,7 @@ function loadGlobalStats() {
 
       loadBundle()
       .then(([resWorkers, resPickers, measurements]) => {
-        measurements = applyDeductionToMeasurements(measurements);
+        measurements = applyDeductionToMeasurements(measurements, resWorkers.success ? resWorkers.groups : []);
         let groups = resWorkers.success ? resWorkers.groups : [];
         let pickers = resPickers.success ? resPickers.pickers : [];
 
@@ -2012,8 +2020,12 @@ function loadGlobalStats() {
           hours: 8,
           hourlyRate: 0
         };
-        let gKg = groupMeasOf(g, pickers, dayMeasurements)
-          .reduce((sum, m) => sum + (m.realWeight !== undefined ? m.realWeight : (parseFloat(m.weight) || 0)), 0);
+        /* plata grupovođe po kg ide samo na njegovu sopstvenu ubranu (stvarnu) količinu */
+        let ownLNum = leaderOwnNum(g);
+        let gKg = ownLNum
+          ? groupMeasOf(g, pickers, dayMeasurements).filter(m => String(m.pickerNum) === ownLNum)
+              .reduce((sum, m) => sum + (m.realWeight !== undefined ? m.realWeight : (parseFloat(m.weight) || 0)), 0)
+          : 0;
 
         let mode = lCfg.mode === 'hourly' ? 'hourly' : 'kg';
         let lKgPrice = (lCfg.kgPrice !== undefined && lCfg.kgPrice !== "") ? (parseFloat(lCfg.kgPrice) || 0) : pickerKgPrice;
@@ -2299,7 +2311,7 @@ function loadGlobalStats() {
 
       loadBundle()
       .then(([resGroups, resPickers, measurements, finCloud]) => {
-        measurements = applyDeductionToMeasurements(measurements);
+        measurements = applyDeductionToMeasurements(measurements, resGroups.success ? resGroups.groups : []);
         let groups = resGroups.success ? resGroups.groups : [];
         let workers = resGroups.success ? resGroups.workers : [];
         window._cachedGroupsForPayroll = groups;
@@ -2321,7 +2333,7 @@ function loadGlobalStats() {
               let isHourly = ld.mode === 'hourly';
               leadersHtml += `<div class="payroll-row-card">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                  <div><b>👥 ${ld.name}</b> <span style="font-size:12px; color:#666;">(Grupa ${ld.groupNum} | Grupa: ${ld.groupKg.toFixed(3)} kg)</span></div>
+                  <div><b>👥 ${ld.name}</b> <span style="font-size:12px; color:#666;">(Grupa ${ld.groupNum} | Svoje: ${ld.groupKg.toFixed(3)} kg)</span></div>
                   <div style="color:#2980b9; font-weight:bold; font-size:15px;">${ld.pay.toFixed(2)} RSD</div>
                 </div>
                 <div class="payroll-inline-inputs">
@@ -2649,7 +2661,7 @@ function loadGlobalStats() {
             let ownStats = ownNum ? (pickerStats[ownNum] || { kg: 0, crates: 0 }) : null;
             let leaderCalcTxt = !lDet ? '' : (lDet.mode === 'hourly'
               ? `${lDet.hours} h × ${lDet.hourlyRate} RSD`
-              : `${lDet.kgPrice} RSD / kg`);
+              : `${(ownStats ? ownStats.kg : 0).toFixed(3)} kg × ${lDet.kgPrice} RSD`);
             pickersPayHtml += `<div style="background:#f5eef8; border:1px solid #8e44ad; border-radius:6px; padding:6px 10px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px;">
               <div>${ownNum ? zoneDot(zoneMap6[ownNum]) : ''}<b>👥 ${targetGroup.name}</b> <span style="font-size:11px; color:#8e44ad; font-weight:bold;">grupovođa</span>${ownStats ? ` <span style="font-size:11px; color:#666;">(#${ownNum}, ${ownStats.crates}g, svoje: ${ownStats.kg.toFixed(3)} kg)</span>` : ''}</div>
               <div style="text-align:right;">
@@ -3184,7 +3196,7 @@ function loadGlobalStats() {
 
         Object.keys(daysMap).forEach(key => {
           let meas = daysMap[key].meas;
-          let calc = computeDayPayrollBreakdown(key, groups, pickers, applyDeductionToMeasurements(meas), defaultGlobalPrice);
+          let calc = computeDayPayrollBreakdown(key, groups, pickers, applyDeductionToMeasurements(meas, groups), defaultGlobalPrice);
           let r = getRow(canon(key));
           meas.forEach(m => {
             let w = parseFloat(m.weight) || 0;
